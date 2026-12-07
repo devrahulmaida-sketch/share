@@ -128,6 +128,15 @@ async function togglePin(cid) {
   renderHome();
 }
 
+async function toggleArchive(cid) {
+  S.archived = S.archived || [];
+  const i = S.archived.indexOf(cid);
+  if (i >= 0) S.archived.splice(i, 1);
+  else S.archived.push(cid);
+  updateDoc(doc(db, "users", S.user.uid), { archived: S.archived }).catch(() => {});
+  if (S.screen === "archived") renderArchived(); else renderHome();
+}
+
 async function previewOf(chat) {
   const peerUid = chat.members.find(u => u !== S.user.uid);
   const peer = await peerOf(peerUid);
@@ -154,6 +163,9 @@ async function renderHome() {
     rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }
   rows.sort((a, b) => { const ap = (S.pinned || []).includes(a.cid) ? 1 : 0, bp = (S.pinned || []).includes(b.cid) ? 1 : 0; return bp - ap || b.lastMs - a.lastMs; });
+  const archSet = new Set(S.archived || []);
+  const archN = rows.filter(r => archSet.has(r.cid)).length;
+  const vrows = rows.filter(r => !archSet.has(r.cid));
   root().innerHTML = `
   <div class="gpage">
     <header class="ghead"><b class="gtitle">Rahul Share</b>
@@ -167,7 +179,8 @@ async function renderHome() {
     </div>
     <div class="gsearch" id="gSearchBar" hidden><input id="gSearchInput" placeholder="Search…" autocomplete="off" /></div>
     <div class="gchatlist" id="gChatList">
-      ${rows.length ? rows.map(r => `
+      ${archN ? `<button class="gchatrow garchrow" id="gArchRow"><span class="grow-main"><span class="grow-top"><b>📥 Archived</b><span class="gtime">${archN}</span></span></span></button>` : ""}
+      ${vrows.length ? vrows.map(r => `
         <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
@@ -176,7 +189,7 @@ async function renderHome() {
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
-    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button></div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -194,6 +207,7 @@ async function renderHome() {
     row.dataset.noClick = "1";
     hctx.dataset.cid = row.dataset.cid;
     $("#gPinBtn").textContent = (S.pinned || []).includes(row.dataset.cid) ? "Unpin chat" : "Pin chat";
+    $("#gArchBtn").textContent = (S.archived || []).includes(row.dataset.cid) ? "Unarchive chat" : "Archive chat";
     hctx.hidden = false;
     const page = row.closest(".gpage").getBoundingClientRect();
     const cx = Math.min(Math.max(x - page.left, 8), Math.max(8, page.width - hctx.offsetWidth - 8));
@@ -201,6 +215,9 @@ async function renderHome() {
     hctx.style.left = cx + "px"; hctx.style.top = cy + "px";
   };
   $("#gPinBtn").onclick = () => { hctx.hidden = true; togglePin(hctx.dataset.cid); };
+  $("#gArchBtn").onclick = () => { hctx.hidden = true; toggleArchive(hctx.dataset.cid); };
+  const archRow = $("#gArchRow");
+  if (archRow) archRow.onclick = () => renderArchived();
   if (!S.homeCtxHooked) {
     S.homeCtxHooked = true;
     document.addEventListener("click", e => { const c = $("#gHomeCtx"); if (c && !c.hidden && !e.target.closest("#gHomeCtx")) c.hidden = true; });
@@ -212,6 +229,53 @@ async function renderHome() {
     r.addEventListener("touchend", () => clearTimeout(hold));
     r.addEventListener("touchmove", () => clearTimeout(hold));
   });
+}
+
+async function renderArchived() {
+  S.screen = "archived";
+  const archSet = new Set(S.archived || []);
+  const rows = [];
+  for (const c of S.chats) {
+    const cid = chatIdFor(c.members[0], c.members[1]);
+    if (!archSet.has(cid)) continue;
+    const { peer, preview } = await previewOf(c);
+    rows.push({ c, cid, peer, preview, lastMs: c.lastAt ? c.lastAt.toMillis() : 0 });
+  }
+  rows.sort((a, b) => b.lastMs - a.lastMs);
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Archived</b></header>
+    <div class="gchatlist">
+      ${rows.length ? rows.map(r => `
+        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
+          ${avatarHtml(r.peer, 48)}
+          <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime">${fmtTime(r.lastMs)}</span></span>
+          <span class="grow-sub"><span class="gprev">${esc(r.preview || "Tap to chat")}</span></span></span>
+        </button>`).join("") :
+        `<div class="gempty"><p>Koi archived chat nahi.</p></div>`}
+    </div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gArchBtn">Unarchive chat</button></div>
+  </div>`;
+  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  const hctx = $("#gHomeCtx");
+  $("#gArchBtn").onclick = () => { hctx.hidden = true; toggleArchive(hctx.dataset.cid); };
+  document.querySelectorAll(".gchatrow").forEach(r => {
+    r.onclick = () => { if (r.dataset.noClick) { delete r.dataset.noClick; return; } openChat(r.dataset.peer); };
+    r.oncontextmenu = e => {
+      e.preventDefault();
+      r.dataset.noClick = "1";
+      hctx.dataset.cid = r.dataset.cid;
+      hctx.hidden = false;
+      const page = r.closest(".gpage").getBoundingClientRect();
+      hctx.style.left = Math.min(Math.max(e.clientX - page.left, 8), Math.max(8, page.width - hctx.offsetWidth - 8)) + "px";
+      hctx.style.top = Math.min(Math.max(e.clientY - page.top, 8), Math.max(8, page.height - hctx.offsetHeight - 8)) + "px";
+    };
+    let hold = null;
+    r.addEventListener("touchstart", e => { const t = e.touches[0]; hold = setTimeout(() => { r.dataset.noClick = "1"; hctx.dataset.cid = r.dataset.cid; hctx.hidden = false; const page = r.closest(".gpage").getBoundingClientRect(); hctx.style.left = Math.min(Math.max(t.clientX - page.left, 8), Math.max(8, page.width - hctx.offsetWidth - 8)) + "px"; hctx.style.top = Math.min(Math.max(t.clientY - page.top, 8), Math.max(8, page.height - hctx.offsetHeight - 8)) + "px"; }, 600); }, { passive: true });
+    r.addEventListener("touchend", () => clearTimeout(hold));
+    r.addEventListener("touchmove", () => clearTimeout(hold));
+  });
+  document.addEventListener("click", e => { const c = $("#gHomeCtx"); if (c && !c.hidden && !e.target.closest("#gHomeCtx")) c.hidden = true; });
 }
 
 function renderProfile() {
@@ -819,6 +883,7 @@ async function afterSignIn(result) {
   }, { merge: true });
   const udoc = await getDoc(doc(db, "users", S.user.uid));
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];
+  S.archived = (udoc.exists() && udoc.data().archived) || [];
   const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});
   beat();
   clearInterval(S.beatTimer);

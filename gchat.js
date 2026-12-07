@@ -156,10 +156,10 @@ async function renderHome() {
     const cid = chatIdFor(c.members[0], c.members[1]);
     const { peer, preview } = await previewOf(c);
     const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
+    const peerUid2 = c.members.find(u => u !== S.user.uid);
     const peerTy = c.typing && c.typing[peerUid2] && c.typing[peerUid2].toMillis && (Date.now() - c.typing[peerUid2].toMillis() < 6000);
     const unreadN = (S.unread && S.unread[cid]) || 0;
     const unread = unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
-    const peerUid2 = c.members.find(u => u !== S.user.uid);
     const peerReadMs = (c.readBy && c.readBy[peerUid2] && c.readBy[peerUid2].toMillis()) || 0;
     rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, typing: !!peerTy, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }

@@ -380,9 +380,10 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxFwd">Forward</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
+    <div class="ginfocard" id="gFwdCard" hidden></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
@@ -478,6 +479,7 @@ function renderBubbles() {
     return sep + `
     <div class="gbubble ${mine ? "me" : "them"}" data-mid="${x.id}" data-ts="${x.ts}">
       ${(() => { const ev = Object.values(x.reactions || {}); return ev.length ? `<span class="greaction">${[...new Set(ev)].join("")}${ev.length > 1 ? " " + ev.length : ""}</span>` : ""; })()}
+      ${x.m && x.m.fwd ? '<div class="gfwd">↪ Forwarded</div>' : ""}
       ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${linkify(esc(x.m.text || ""))}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${fmtTime(x.ts)}${ticks}</span>
@@ -494,6 +496,7 @@ function renderBubbles() {
     const mine2 = m.from === S.user.uid;
     $("#gCtxDelete").hidden = !mine2 || m.deleted;
     $("#gCtxReply").hidden = m.deleted;
+    $("#gCtxFwd").hidden = m.deleted;
     $("#gCtxInfo").hidden = !mine2 || m.deleted;
     $("#gCtxReact").hidden = m.deleted;
     ctx.hidden = false;
@@ -532,6 +535,30 @@ function renderBubbles() {
     ctx.hidden = true;
     if (m && S.setReply) S.setReply(m);
   };
+  $("#gCtxFwd").onclick = async () => {
+    const mid = ctx.dataset.mid;
+    ctx.hidden = true;
+    const card = $("#gFwdCard");
+    const list = [];
+    for (const c of S.chats) {
+      const cid = chatIdFor(c.members[0], c.members[1]);
+      if (S.openChat && cid === S.openChat.cid) continue;
+      const uid2 = c.members.find(u => u !== S.user.uid);
+      const p = await peerOf(uid2);
+      list.push({ uid: uid2, name: p.name || p.email || "Dost" });
+    }
+    card.innerHTML = `<div class="ginfobody"><b>Forward to…</b>
+      ${list.length ? list.map(x => `<button class="gbtn gfwdrow" data-uid="${x.uid}">${esc(x.name)}</button>`).join("") : '<p>Koi aur chat nahi hai abhi</p>'}
+      <button class="gbtn" id="gFwdClose">Cancel</button></div>`;
+    card.hidden = false;
+    $("#gFwdClose").onclick = () => { card.hidden = true; };
+    card.onclick = e => { if (e.target === card) card.hidden = true; };
+    card.querySelectorAll(".gfwdrow").forEach(r => r.onclick = async () => {
+      card.hidden = true;
+      await doForward(mid, r.dataset.uid);
+    });
+  };
+
   $("#gCtxDelete").onclick = () => { ctx.hidden = true; deleteMsg(ctx.dataset.mid, +ctx.dataset.ts); };
   $("#gCtxInfo").onclick = () => {
     const m = S.msgs.find(mm => mm.id === ctx.dataset.mid);
@@ -616,6 +643,28 @@ function showMsgInfo(x) {
   card.hidden = false;
   $("#gInfoClose").onclick = () => { card.hidden = true; };
   card.onclick = e => { if (e.target === card) card.hidden = true; };
+}
+
+async function doForward(mid, targetUid) {
+  const m = S.msgs.find(mm => mm.id === mid);
+  if (!m || !m.m) return;
+  const peer = await peerOf(targetUid);
+  if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
+  const cid = chatIdFor(S.user.uid, targetUid);
+  const cref = doc(db, "chats", cid);
+  const csnap = await getDoc(cref);
+  if (!csnap.exists()) {
+    await setDoc(cref, { members: [S.user.uid, targetUid].sort(), createdAt: serverTimestamp(), lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
+  }
+  const obj = { kind: m.m.kind, fwd: true };
+  if (m.m.kind === "text") obj.text = m.m.text;
+  else if (m.m.kind === "image") obj.dataUrl = m.m.dataUrl;
+  else if (m.m.kind === "audio") { obj.dataUrl = m.m.dataUrl; obj.dur = m.m.dur; }
+  const key = await dmKey(S.priv, peer.pubKey, S.user.uid, targetUid);
+  const { iv, ct } = await encMsg(key, obj);
+  await addDoc(collection(db, "chats", cid, "msgs"), { from: S.user.uid, iv, ct, ts: serverTimestamp() });
+  await updateDoc(cref, { lastAt: serverTimestamp(), lastFrom: S.user.uid, lastIv: iv, lastCt: ct });
+  toast("Forward ho gaya ✓");
 }
 
 async function sendText() {

@@ -2,7 +2,7 @@
 // Normal room mode (app.js) is untouched; this module owns only #gapp.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limit, getDocs, addDoc, onSnapshot, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limit, getDocs, getCountFromServer, addDoc, onSnapshot, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDbuRyiHk7F89GZ0y4J6LpEL3-9ujCeSlI",
@@ -102,6 +102,13 @@ function fmtTime(ts) {
   if (d.toDateString() === yest.toDateString()) return "Yesterday";
   return `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(2)}`;
 }
+function fmtDayLabel(ts) {
+  const d = new Date(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return "Aaj";
+  const yest = new Date(now - 864e5);
+  if (d.toDateString() === yest.toDateString()) return "Kal";
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
 function readTs(cid) { return +(localStorage.getItem("gchat_read_" + cid) || 0); }
 function markRead(cid) { localStorage.setItem("gchat_read_" + cid, String(Date.now())); }
 
@@ -130,8 +137,9 @@ async function renderHome() {
     const cid = chatIdFor(c.members[0], c.members[1]);
     const { peer, preview } = await previewOf(c);
     const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
-    const unread = lastMs > readTs(cid) && c.lastFrom !== S.user.uid;
-    rows.push({ c, cid, peer, preview, lastMs, unread });
+    const unreadN = (S.unread && S.unread[cid]) || 0;
+    const unread = unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
+    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN });
   }
   rows.sort((a, b) => b.lastMs - a.lastMs);
   root().innerHTML = `
@@ -150,7 +158,7 @@ async function renderHome() {
         <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span></span>
-          <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? "✓ " : ""}${esc(r.preview || "Tap to chat")}</span>${r.unread ? '<span class="gunread">●</span>' : ""}</span></span>
+          <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? "✓ " : ""}${esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
@@ -236,6 +244,18 @@ async function renderContacts() {
   });
 }
 
+function updatePeerStatus() {
+  const el = $("#gPeerStatus");
+  if (!el || !S.openChat) return;
+  const t = S.chatLive && S.chatLive.typing && S.chatLive.typing[S.openChat.peerUid];
+  if (t && Date.now() - t.toMillis() < 6000) { el.textContent = "typing…"; el.classList.add("typing"); return; }
+  el.classList.remove("typing");
+  const la = S.peerLive && S.peerLive.lastActive;
+  if (la && Date.now() - la.toMillis() < 45000) el.textContent = "online";
+  else if (la) el.textContent = "last seen " + fmtTime(la.toMillis());
+  else el.textContent = S.openChat.peer.email || "";
+}
+
 async function openChat(peerUid) {
   const peer = await peerOf(peerUid);
   const cid = chatIdFor(S.user.uid, peerUid);
@@ -249,6 +269,12 @@ async function openChat(peerUid) {
   }
   if (S.unsubMsgs) S.unsubMsgs();
   const mq = query(collection(db, "chats", cid, "msgs"), orderBy("ts", "asc"), limit(200));
+  if (S.unsubPeer) S.unsubPeer();
+  S.unsubPeer = onSnapshot(doc(db, "users", peerUid), d => { S.peerLive = d.exists() ? d.data() : null; updatePeerStatus(); });
+  if (S.unsubChatDoc) S.unsubChatDoc();
+  S.unsubChatDoc = onSnapshot(doc(db, "chats", cid), d => { S.chatLive = d.exists() ? d.data() : null; updatePeerStatus(); });
+  clearInterval(S.statusTimer);
+  S.statusTimer = setInterval(updatePeerStatus, 30000);
   S.unsubMsgs = onSnapshot(mq, async snap => {
     const key = S.openChat.peer.pubKey ? await dmKey(S.priv, S.openChat.peer.pubKey, S.user.uid, peerUid) : null;
     const out = [];
@@ -270,7 +296,7 @@ function renderChat() {
   <div class="gpage gchatpage">
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${avatarHtml(p, 38)}
-      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small>${esc(p.email || "")}</small></span></header>
+      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></header>
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
     <main class="gmsgs" id="gMsgs"></main>
     <footer class="gcomposer">
@@ -280,9 +306,23 @@ function renderChat() {
     </footer>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
-  $("#gBack").onclick = () => { if (S.unsubMsgs) S.unsubMsgs(); S.openChat = null; renderHome(); };
+  $("#gBack").onclick = () => {
+    if (S.unsubMsgs) S.unsubMsgs();
+    if (S.unsubPeer) S.unsubPeer();
+    if (S.unsubChatDoc) S.unsubChatDoc();
+    clearInterval(S.statusTimer);
+    S.openChat = null; renderHome();
+  };
   $("#gSend").onclick = sendText;
   $("#gInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); } });
+  let lastTypeSent = 0;
+  $("#gInput").addEventListener("input", () => {
+    const now = Date.now();
+    if (now - lastTypeSent > 2500 && S.openChat) {
+      lastTypeSent = now;
+      updateDoc(doc(db, "chats", S.openChat.cid), { ["typing." + S.user.uid]: serverTimestamp() }).catch(() => {});
+    }
+  });
   $("#gAttach").onclick = () => $("#gPhoto").click();
   $("#gPhoto").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
   renderBubbles();
@@ -291,11 +331,17 @@ function renderChat() {
 function renderBubbles() {
   const el = $("#gMsgs");
   if (!el || !S.openChat) return;
-  el.innerHTML = S.msgs.map(x => `
+  let lastDay = "";
+  el.innerHTML = S.msgs.map(x => {
+    const day = new Date(x.ts).toDateString();
+    const sep = day !== lastDay ? `<div class="gday"><span>${fmtDayLabel(x.ts)}</span></div>` : "";
+    lastDay = day;
+    return sep + `
     <div class="gbubble ${x.from === S.user.uid ? "me" : "them"}">
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${fmtTime(x.ts)}${x.from === S.user.uid ? " ✓" : ""}</span>
-    </div>`).join("");
+    </div>`;
+  }).join("");
   el.scrollTop = el.scrollHeight;
 }
 
@@ -330,6 +376,24 @@ async function sendPayload(obj) {
   await updateDoc(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastFrom: S.user.uid, lastIv: iv, lastCt: ct });
 }
 
+async function refreshUnread() {
+  S.unread = S.unread || {};
+  for (const c of S.chats) {
+    const cid = chatIdFor(c.members[0], c.members[1]);
+    const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
+    const rt = readTs(cid);
+    if (!lastMs || lastMs <= rt || c.lastFrom === S.user.uid) { S.unread[cid] = 0; continue; }
+    S._unreadSrc = S._unreadSrc || {};
+    if (S._unreadSrc[cid] === lastMs && S.unread[cid] != null) continue;
+    try {
+      const q2 = query(collection(db, "chats", cid, "msgs"), where("ts", ">", new Date(rt || 0)));
+      const n = await getCountFromServer(q2);
+      S.unread[cid] = n.data().count;
+      S._unreadSrc[cid] = lastMs;
+    } catch (e) { S.unread[cid] = 1; }
+  }
+}
+
 /* ---------- auth + boot ---------- */
 async function afterSignIn(result) {
   if (result) {
@@ -344,11 +408,17 @@ async function afterSignIn(result) {
     name: S.user.displayName || "", email: (S.user.email || "").toLowerCase(),
     photoURL: S.user.photoURL || "", pubKey: jwkPub, updatedAt: serverTimestamp()
   }, { merge: true });
+  const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});
+  beat();
+  clearInterval(S.beatTimer);
+  S.beatTimer = setInterval(() => { if (!document.hidden) beat(); }, 25000);
+  if (!S.visHooked) { S.visHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && S.user) beat(); }); }
   showGApp();
   if (S.unsubChats) S.unsubChats();
   const cq = query(collection(db, "chats"), where("members", "array-contains", S.user.uid));
-  S.unsubChats = onSnapshot(cq, snap => {
+  S.unsubChats = onSnapshot(cq, async snap => {
     S.chats = snap.docs.map(d => d.data());
+    await refreshUnread();
     if (S.screen === "home") renderHome();
   });
   renderHome();

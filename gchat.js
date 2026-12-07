@@ -139,7 +139,9 @@ async function renderHome() {
     const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
     const unreadN = (S.unread && S.unread[cid]) || 0;
     const unread = unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
-    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN });
+    const peerUid2 = c.members.find(u => u !== S.user.uid);
+    const peerReadMs = (c.readBy && c.readBy[peerUid2] && c.readBy[peerUid2].toMillis()) || 0;
+    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }
   rows.sort((a, b) => b.lastMs - a.lastMs);
   root().innerHTML = `
@@ -158,7 +160,7 @@ async function renderHome() {
         <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span></span>
-          <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? "✓ " : ""}${esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
+          <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : ""}${esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
@@ -320,7 +322,8 @@ function renderChat() {
     <footer class="gcomposer">
       <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
       <textarea id="gInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
-      <button class="gsend" id="gSend" aria-label="Send"><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
+      <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
+      <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
@@ -332,6 +335,10 @@ function renderChat() {
     S.openChat = null; renderHome();
   };
   $("#gSend").onclick = sendText;
+  $("#gMic").onclick = toggleVoice;
+  const syncComposerBtns = () => { const has = $("#gInput").value.trim().length > 0; $("#gSend").hidden = !has; $("#gMic").hidden = has; };
+  $("#gInput").addEventListener("input", syncComposerBtns);
+  syncComposerBtns();
   $("#gInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); } });
   let lastTypeSent = 0;
   $("#gInput").addEventListener("input", () => {
@@ -362,7 +369,7 @@ function renderBubbles() {
     }
     return sep + `
     <div class="gbubble ${mine ? "me" : "them"}" data-mid="${x.id}" data-ts="${x.ts}">
-      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
+      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
@@ -389,11 +396,41 @@ async function deleteMsg(mid, ts) {
   }
 }
 
+let vRec = null, vChunks = [], vStart = 0;
+async function toggleVoice() {
+  if (vRec && vRec.state === "recording") {
+    vRec.stop();
+    return;
+  }
+  if (!navigator.mediaDevices || !window.MediaRecorder) return toast("Is browser me voice message nahi chalega");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    vChunks = [];
+    vRec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : undefined });
+    vRec.ondataavailable = e => { if (e.data.size) vChunks.push(e.data); };
+    vRec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      const dur = Math.round((Date.now() - vStart) / 1000);
+      const blob = new Blob(vChunks, { type: vRec.mimeType || "audio/webm" });
+      const btn = $("#gMic"); if (btn) btn.classList.remove("rec");
+      if (dur < 1) return toast("Bahut chhota recording");
+      if (blob.size > 500000) return toast("Voice message bahut lamba hai (45s tak)");
+      const buf = await blob.arrayBuffer();
+      await sendPayload({ kind: "audio", dataUrl: `data:${blob.type};base64,${b64(buf)}`, dur });
+    };
+    vStart = Date.now();
+    vRec.start();
+    const btn = $("#gMic"); if (btn) btn.classList.add("rec");
+    toast("Recording… dobara dabao bhejne ke liye");
+  } catch (e) { toast("Mic ki permission chahiye"); }
+}
+
 async function sendText() {
   const inp = $("#gInput");
   const text = inp.value.trim();
   if (!text || !S.openChat) return;
   inp.value = "";
+  inp.dispatchEvent(new Event("input"));
   await sendPayload({ kind: "text", text });
 }
 

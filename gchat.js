@@ -276,20 +276,34 @@ async function openChat(peerUid) {
   if (S.unsubPeer) S.unsubPeer();
   S.unsubPeer = onSnapshot(doc(db, "users", peerUid), d => { S.peerLive = d.exists() ? d.data() : null; updatePeerStatus(); });
   if (S.unsubChatDoc) S.unsubChatDoc();
-  S.unsubChatDoc = onSnapshot(doc(db, "chats", cid), d => { S.chatLive = d.exists() ? d.data() : null; updatePeerStatus(); });
+  S.unsubChatDoc = onSnapshot(doc(db, "chats", cid), d => {
+    const prevRead = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[peerUid];
+    S.chatLive = d.exists() ? d.data() : null;
+    updatePeerStatus();
+    const nowRead = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[peerUid];
+    if ((!prevRead && nowRead) || (prevRead && nowRead && nowRead.toMillis() !== prevRead.toMillis())) renderBubbles();
+  });
   clearInterval(S.statusTimer);
   S.statusTimer = setInterval(updatePeerStatus, 30000);
+  updateDoc(cref, { ["readBy." + S.user.uid]: serverTimestamp() }).catch(() => {});
   S.unsubMsgs = onSnapshot(mq, async snap => {
     const key = S.openChat.peer.pubKey ? await dmKey(S.priv, S.openChat.peer.pubKey, S.user.uid, peerUid) : null;
     const out = [];
     for (const d of snap.docs) {
       const m = d.data();
-      const dec = key ? await decMsg(key, m.iv, m.ct) : null;
-      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec });
+      const dec = m.deleted ? null : (key ? await decMsg(key, m.iv, m.ct) : null);
+      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted });
     }
     S.msgs = out;
     renderBubbles();
     markRead(cid);
+    const lastM = out[out.length - 1];
+    if (lastM && lastM.from !== S.user.uid) {
+      const rb = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.user.uid];
+      if (!rb || rb.toMillis() < lastM.ts) {
+        updateDoc(doc(db, "chats", cid), { ["readBy." + S.user.uid]: serverTimestamp() }).catch(() => {});
+      }
+    }
   });
 }
 
@@ -336,17 +350,43 @@ function renderBubbles() {
   const el = $("#gMsgs");
   if (!el || !S.openChat) return;
   let lastDay = "";
+  const peerReadMs = (S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.openChat.peerUid] && S.chatLive.readBy[S.openChat.peerUid].toMillis()) || 0;
   el.innerHTML = S.msgs.map(x => {
     const day = new Date(x.ts).toDateString();
     const sep = day !== lastDay ? `<div class="gday"><span>${fmtDayLabel(x.ts)}</span></div>` : "";
     lastDay = day;
+    const mine = x.from === S.user.uid;
+    const ticks = mine ? (x.ts <= peerReadMs ? ' <span class="gticks read">✓✓</span>' : ' <span class="gticks">✓</span>') : "";
+    if (x.deleted) {
+      return sep + `<div class="gbubble deleted ${mine ? "me" : "them"}"><span class="muted">🚫 Ye message delete kar diya gaya</span><span class="gmeta">${fmtTime(x.ts)}</span></div>`;
+    }
     return sep + `
-    <div class="gbubble ${x.from === S.user.uid ? "me" : "them"}">
+    <div class="gbubble ${mine ? "me" : "them"}" data-mid="${x.id}" data-ts="${x.ts}">
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
-      <span class="gmeta">${fmtTime(x.ts)}${x.from === S.user.uid ? " ✓" : ""}</span>
+      <span class="gmeta">${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
   el.scrollTop = el.scrollHeight;
+  el.querySelectorAll(".gbubble.me[data-mid]").forEach(b => {
+    b.oncontextmenu = e => { e.preventDefault(); deleteMsg(b.dataset.mid, +b.dataset.ts); };
+    let hold = null;
+    b.addEventListener("touchstart", () => { hold = setTimeout(() => deleteMsg(b.dataset.mid, +b.dataset.ts), 600); }, { passive: true });
+    b.addEventListener("touchend", () => clearTimeout(hold));
+    b.addEventListener("touchmove", () => clearTimeout(hold));
+  });
+}
+
+async function deleteMsg(mid, ts) {
+  if (!S.openChat) return;
+  if (!confirm("Message delete karo sabke liye?")) return;
+  const { cid, peerUid, peer } = S.openChat;
+  await updateDoc(doc(db, "chats", cid, "msgs", mid), { deleted: true, iv: "", ct: "" });
+  const chat = S.chats.find(c => chatIdFor(c.members[0], c.members[1]) === cid);
+  if (chat && chat.lastAt && Math.abs(chat.lastAt.toMillis() - ts) < 5000 && peer.pubKey) {
+    const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
+    const { iv, ct } = await encMsg(key, { kind: "text", text: "🚫 Ye message delete kar diya gaya" });
+    await updateDoc(doc(db, "chats", cid), { lastIv: iv, lastCt: ct });
+  }
 }
 
 async function sendText() {

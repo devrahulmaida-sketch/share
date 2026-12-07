@@ -556,7 +556,7 @@ function renderBubbles() {
   const peerReadMs = (S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.openChat.peerUid] && S.chatLive.readBy[S.openChat.peerUid].toMillis()) || 0;
   el.innerHTML = S.msgs.map(x => {
     const day = new Date(x.ts).toDateString();
-    const sep = day !== lastDay ? `<div class="gday"><span>${fmtDayLabel(x.ts)}</span></div>` : "";
+    let sep = day !== lastDay ? `<div class="gday"><span>${fmtDayLabel(x.ts)}</span></div>` : "";
     lastDay = day;
     const mine = x.from === S.user.uid;
     if (!S._dividerShown && S.unreadFrom && x.ts > S.unreadFrom && !mine && x.ts > 60000) {

@@ -245,7 +245,7 @@ button.avatar{cursor:pointer}
 .btn.google:hover{background:#f7f8f8}
 .btn.google .glogo{width:20px;height:20px}
 .gapp{position:fixed;inset:0;background:#efeae2;z-index:60;display:flex;flex-direction:column}
-.gpage{display:flex;flex-direction:column;height:100%;max-width:640px;margin:0 auto;width:100%;background:#efeae2}
+.gpage{display:flex;flex-direction:column;height:100%;max-width:640px;margin:0 auto;width:100%;background:#efeae2;position:relative}
 .ghead{display:flex;align-items:center;gap:8px;background:#008069;color:#fff;padding:10px 12px;min-height:56px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .gtitle{flex:1;font-size:20px;font-weight:700;letter-spacing:.2px}
 .gicon{background:none;border:0;color:#fff;padding:6px;cursor:pointer;border-radius:50%}

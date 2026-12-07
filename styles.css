@@ -343,3 +343,10 @@ button.avatar{cursor:pointer}
 .gprofile label{align-self:flex-start;color:#00a884;font-size:13px;margin-top:14px}
 .gprofile p{align-self:flex-start;font-size:16.5px;margin:2px 0;color:#111b21}
 .gprofile .muted{font-size:13px;color:#667781;margin-top:22px;text-align:center}
+/* google mode: pin chats, message info */
+.gpin{font-size:11px;margin-left:6px}
+.ginfocard{position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:9;display:flex;align-items:center;justify-content:center}
+.ginfobody{background:#fff;border-radius:12px;padding:18px 20px;min-width:230px;display:flex;flex-direction:column;gap:8px}
+.ginfobody b{font-size:15.5px}
+.ginfobody p{margin:0;font-size:14.5px;color:#3b4a54}
+.ginfobody .gbtn{align-self:flex-end}

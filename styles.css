@@ -350,3 +350,9 @@ button.avatar{cursor:pointer}
 .ginfobody b{font-size:15.5px}
 .ginfobody p{margin:0;font-size:14.5px;color:#3b4a54}
 .ginfobody .gbtn{align-self:flex-end}
+/* google mode: reactions */
+.greactbar{position:absolute;z-index:9;background:#fff;border-radius:24px;box-shadow:0 4px 16px rgba(0,0,0,.22);display:flex;padding:4px 6px;gap:2px}
+.greactbtn{background:none;border:0;font-size:22px;padding:4px;cursor:pointer;border-radius:50%}
+.greactbtn:active{background:#e9edef;transform:scale(1.15)}
+.greaction{position:absolute;bottom:-10px;right:6px;background:#fff;border-radius:10px;font-size:12px;padding:1px 5px;box-shadow:0 1px 2px rgba(0,0,0,.2);z-index:2}
+.gbubble:has(.greaction){margin-bottom:12px}

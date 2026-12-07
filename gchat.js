@@ -541,8 +541,6 @@ function renderBubbles() {
     const card = $("#gFwdCard");
     const list = [];
     for (const c of S.chats) {
-      const cid = chatIdFor(c.members[0], c.members[1]);
-      if (S.openChat && cid === S.openChat.cid) continue;
       const uid2 = c.members.find(u => u !== S.user.uid);
       const p = await peerOf(uid2);
       list.push({ uid: uid2, name: p.name || p.email || "Dost" });

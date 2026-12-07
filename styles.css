@@ -365,3 +365,5 @@ button.avatar{cursor:pointer}
 
 .gscrolldown{position:absolute;right:14px;bottom:76px;width:40px;height:40px;border-radius:50%;border:0;background:#fff;box-shadow:0 1px 3px rgba(11,20,26,.3);display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:5}
 .gscrolldown svg{width:20px;height:20px;fill:#54656f}
+
+.gbubble{transition:transform .15s ease}

@@ -917,7 +917,7 @@ async function afterSignIn(result) {
     photoURL: S.user.photoURL || "", updatedAt: serverTimestamp()
   };
   if (!existingPub) profile.pubKey = jwkPub;
-  else S.foreignKey = JSON.stringify(existingPub) !== JSON.stringify(jwkPub);
+  else S.foreignKey = !["kty", "crv", "x", "y"].every(k => existingPub[k] === jwkPub[k]);
   await setDoc(doc(db, "users", S.user.uid), profile, { merge: true });
   const udoc = udocPre;
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];

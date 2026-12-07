@@ -173,6 +173,7 @@ async function renderHome() {
       <button class="gicon" id="gSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button>
       <button class="gicon" id="gMenuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" class="fill"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
     </header>
+    ${(S.foreignKey || localStorage.getItem("gchat_force_foreign")) ? `<div class="gkeybanner"><span>⚠️ Ye naya device hai: ispe secure-chat key nahi hai, isliye purane encrypted messages yahan nahi khulenge.</span><button id="gKeyReset">Is device ko main banao</button></div>` : ""}
     <div class="gmenupop" id="gMenu" hidden>
       <button id="gStarredBtn">Starred messages</button>
       <button id="gProfileBtn">Profile</button>
@@ -198,6 +199,8 @@ async function renderHome() {
   $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
   $("#gStarredBtn").onclick = () => { $("#gMenu").hidden = true; renderStarred(); };
   $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
+  const kr = $("#gKeyReset");
+  if (kr) kr.onclick = resetDeviceKey;
   $("#gSearchInput").oninput = e => {
     const q = e.target.value.toLowerCase();
     document.querySelectorAll(".gchatrow").forEach(r => r.style.display = r.textContent.toLowerCase().includes(q) ? "" : "none");
@@ -408,23 +411,34 @@ async function openChat(peerUid) {
   S.statusTimer = setInterval(updatePeerStatus, 30000);
   updateDoc(cref, { ["readBy." + S.user.uid]: serverTimestamp() }).catch(() => {});
   S.unsubMsgs = onSnapshot(mq, async snap => {
-    const key = S.openChat.peer.pubKey ? await dmKey(S.priv, S.openChat.peer.pubKey, S.user.uid, peerUid) : null;
-    const out = [];
-    for (const d of snap.docs) {
-      const m = d.data();
-      const dec = m.deleted ? null : (key ? await decMsg(key, m.iv, m.ct) : null);
-      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted, reactions: m.reactions || {}, stars: m.stars || {} });
-    }
-    S.msgs = out;
-    renderBubbles();
-    const lastM = out[out.length - 1];
-    if (lastM) markRead(cid, lastM.ts);
-    if (lastM && lastM.from !== S.user.uid) {
-      const rb = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.user.uid];
-      if (!rb || rb.toMillis() < lastM.ts) {
-        updateDoc(doc(db, "chats", cid), { ["readBy." + S.user.uid]: serverTimestamp() }).catch(() => {});
+    try {
+      let key = null;
+      if (S.openChat.peer.pubKey) { try { key = await dmKey(S.priv, S.openChat.peer.pubKey, S.user.uid, peerUid); } catch (e) { key = null; } }
+      const out = [];
+      for (const d of snap.docs) {
+        try {
+          const m = d.data();
+          const dec = m.deleted ? null : (key ? await decMsg(key, m.iv, m.ct) : null);
+          out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted, reactions: m.reactions || {}, stars: m.stars || {} });
+        } catch (e) { /* ek kharab message poore chat ko roke nahi */ }
       }
+      S.msgs = out;
+      renderBubbles();
+      const lastM = out[out.length - 1];
+      if (lastM) markRead(cid, lastM.ts);
+      if (lastM && lastM.from !== S.user.uid) {
+        const rb = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.user.uid];
+        if (!rb || rb.toMillis() < lastM.ts) {
+          updateDoc(doc(db, "chats", cid), { ["readBy." + S.user.uid]: serverTimestamp() }).catch(() => {});
+        }
+      }
+    } catch (e) {
+      const el = $("#gMsgs");
+      if (el && !el.children.length) el.innerHTML = '<div class="gempty"><p class="muted">Messages load nahi hue: ' + esc(String(e && e.message || e)) + "</p></div>";
     }
+  }, err => {
+    const el = $("#gMsgs");
+    if (el && !el.children.length) el.innerHTML = '<div class="gempty"><p class="muted">Listener error: ' + esc(String(err && err.code || err)) + "</p></div>";
   });
 }
 
@@ -875,6 +889,15 @@ async function refreshUnread() {
       S._unreadSrc[cid] = lastMs;
     } catch (e) { S.unread[cid] = 1; }
   }
+}
+
+async function resetDeviceKey() {
+  if (!confirm("Is device ko main device banana hai? Iske baad naye messages isi device ki key se encrypt honge. Jo messages purani key se encrypt hue the, wo is device pe nahi khulenge.")) return;
+  await setDoc(doc(db, "users", S.user.uid), { pubKey: S.myPub, updatedAt: serverTimestamp() }, { merge: true });
+  S.foreignKey = false;
+  localStorage.removeItem("gchat_force_foreign");
+  toast("Ho gaya — ab se naye messages is device pe khulenge");
+  renderHome();
 }
 
 /* ---------- auth + boot ---------- */

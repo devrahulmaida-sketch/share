@@ -118,6 +118,15 @@ async function peerOf(uid) {
   S.peers[uid] = snap.exists() ? snap.data() : { name: "Unknown", email: "" };
   return S.peers[uid];
 }
+async function togglePin(cid) {
+  S.pinned = S.pinned || [];
+  const i = S.pinned.indexOf(cid);
+  if (i >= 0) S.pinned.splice(i, 1);
+  else { if (S.pinned.length >= 3) return toast("Sirf 3 chats pin kar sakte ho"); S.pinned.push(cid); }
+  updateDoc(doc(db, "users", S.user.uid), { pinned: S.pinned }).catch(() => {});
+  renderHome();
+}
+
 async function previewOf(chat) {
   const peerUid = chat.members.find(u => u !== S.user.uid);
   const peer = await peerOf(peerUid);
@@ -143,7 +152,7 @@ async function renderHome() {
     const peerReadMs = (c.readBy && c.readBy[peerUid2] && c.readBy[peerUid2].toMillis()) || 0;
     rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }
-  rows.sort((a, b) => b.lastMs - a.lastMs);
+  rows.sort((a, b) => { const ap = (S.pinned || []).includes(a.cid) ? 1 : 0, bp = (S.pinned || []).includes(b.cid) ? 1 : 0; return bp - ap || b.lastMs - a.lastMs; });
   root().innerHTML = `
   <div class="gpage">
     <header class="ghead"><b class="gtitle">Rahul Share</b>
@@ -159,12 +168,13 @@ async function renderHome() {
       ${rows.length ? rows.map(r => `
         <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
-          <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span></span>
+          <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
           <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : ""}${esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -175,7 +185,30 @@ async function renderHome() {
     const q = e.target.value.toLowerCase();
     document.querySelectorAll(".gchatrow").forEach(r => r.style.display = r.textContent.toLowerCase().includes(q) ? "" : "none");
   };
-  document.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
+  document.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => { if (r.dataset.noClick) { delete r.dataset.noClick; return; } openChat(r.dataset.peer); });
+  const hctx = $("#gHomeCtx");
+  const openHomeCtx = (row, x, y) => {
+    row.dataset.noClick = "1";
+    hctx.dataset.cid = row.dataset.cid;
+    $("#gPinBtn").textContent = (S.pinned || []).includes(row.dataset.cid) ? "Unpin chat" : "Pin chat";
+    hctx.hidden = false;
+    const page = row.closest(".gpage").getBoundingClientRect();
+    const cx = Math.min(Math.max(x - page.left, 8), Math.max(8, page.width - hctx.offsetWidth - 8));
+    const cy = Math.min(Math.max(y - page.top, 8), Math.max(8, page.height - hctx.offsetHeight - 8));
+    hctx.style.left = cx + "px"; hctx.style.top = cy + "px";
+  };
+  $("#gPinBtn").onclick = () => { hctx.hidden = true; togglePin(hctx.dataset.cid); };
+  if (!S.homeCtxHooked) {
+    S.homeCtxHooked = true;
+    document.addEventListener("click", e => { const c = $("#gHomeCtx"); if (c && !c.hidden && !e.target.closest("#gHomeCtx")) c.hidden = true; });
+  }
+  document.querySelectorAll(".gchatrow").forEach(r => {
+    r.oncontextmenu = e => { e.preventDefault(); openHomeCtx(r, e.clientX, e.clientY); };
+    let hold = null;
+    r.addEventListener("touchstart", e => { const t = e.touches[0]; hold = setTimeout(() => openHomeCtx(r, t.clientX, t.clientY), 600); }, { passive: true });
+    r.addEventListener("touchend", () => clearTimeout(hold));
+    r.addEventListener("touchmove", () => clearTimeout(hold));
+  });
 }
 
 function renderProfile() {
@@ -346,7 +379,8 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReply">Reply</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReply">Reply</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
@@ -456,6 +490,7 @@ function renderBubbles() {
     const mine2 = m.from === S.user.uid;
     $("#gCtxDelete").hidden = !mine2 || m.deleted;
     $("#gCtxReply").hidden = m.deleted;
+    $("#gCtxInfo").hidden = !mine2 || m.deleted;
     ctx.hidden = false;
     const pw = ctx.offsetWidth, ph = ctx.offsetHeight;
     const page = b.closest(".gpage").getBoundingClientRect();
@@ -474,6 +509,11 @@ function renderBubbles() {
     if (m && S.setReply) S.setReply(m);
   };
   $("#gCtxDelete").onclick = () => { ctx.hidden = true; deleteMsg(ctx.dataset.mid, +ctx.dataset.ts); };
+  $("#gCtxInfo").onclick = () => {
+    const m = S.msgs.find(mm => mm.id === ctx.dataset.mid);
+    ctx.hidden = true;
+    if (m) showMsgInfo(m);
+  };
   el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
     b.oncontextmenu = e => { e.preventDefault(); openCtx(b, e.clientX, e.clientY); };
     let hold = null;
@@ -523,6 +563,20 @@ async function toggleVoice() {
     const btn = $("#gMic"); if (btn) btn.classList.add("rec");
     toast("Recording… dobara dabao bhejne ke liye");
   } catch (e) { toast("Mic ki permission chahiye"); }
+}
+
+function showMsgInfo(x) {
+  const card = $("#gInfoCard");
+  if (!card || !S.openChat) return;
+  const prm = (S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.openChat.peerUid] && S.chatLive.readBy[S.openChat.peerUid].toMillis()) || 0;
+  const read = prm > 0 && x.ts <= prm;
+  card.innerHTML = `<div class="ginfobody"><b>Message info</b>
+    <p><span class="gticks">✓</span> Bheja: ${fmtTime(x.ts)}</p>
+    <p>${read ? `<span class="gticks read">✓✓</span> Padha: ${fmtTime(prm)}` : '<span class="gticks">✓✓</span> Abhi nahi padha'}</p>
+    <button class="gbtn" id="gInfoClose">OK</button></div>`;
+  card.hidden = false;
+  $("#gInfoClose").onclick = () => { card.hidden = true; };
+  card.onclick = e => { if (e.target === card) card.hidden = true; };
 }
 
 async function sendText() {
@@ -590,6 +644,8 @@ async function afterSignIn(result) {
     name: S.user.displayName || "", email: (S.user.email || "").toLowerCase(),
     photoURL: S.user.photoURL || "", pubKey: jwkPub, updatedAt: serverTimestamp()
   }, { merge: true });
+  const udoc = await getDoc(doc(db, "users", S.user.uid));
+  S.pinned = (udoc.exists() && udoc.data().pinned) || [];
   const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});
   beat();
   clearInterval(S.beatTimer);

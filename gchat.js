@@ -588,12 +588,27 @@ function renderBubbles() {
   };
   el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
     b.oncontextmenu = e => { e.preventDefault(); openCtx(b, e.clientX, e.clientY); };
-    let hold = null;
-    b.addEventListener("touchstart", e => { const t = e.touches[0]; hold = setTimeout(() => openCtx(b, t.clientX, t.clientY), 600); }, { passive: true });
+    let hold = null, swipe = null, moved = false;
+    b.addEventListener("touchstart", e => { const t = e.touches[0]; moved = false; swipe = { x: t.clientX, y: t.clientY, dx: 0, active: false }; hold = setTimeout(() => openCtx(b, t.clientX, t.clientY), 600); }, { passive: true });
     b.addEventListener("dblclick", () => toggleReact(b.dataset.mid, "❤️"));
     let lastTap = 0;
-    b.addEventListener("touchend", () => { clearTimeout(hold); const now = Date.now(); if (now - lastTap < 350) toggleReact(b.dataset.mid, "❤️"); lastTap = now; });
-    b.addEventListener("touchmove", () => clearTimeout(hold));
+    b.addEventListener("touchend", () => {
+      clearTimeout(hold);
+      const wasSwipe = swipe && swipe.active;
+      if (wasSwipe && swipe.dx > 60) { const m = S.msgs.find(mm => mm.id === b.dataset.mid); if (m && !m.deleted && S.setReply) S.setReply(m); }
+      b.style.transform = "";
+      swipe = null;
+      if (!wasSwipe && !moved) { const now = Date.now(); if (now - lastTap < 350) toggleReact(b.dataset.mid, "❤️"); lastTap = now; }
+    });
+    b.addEventListener("touchmove", e => {
+      clearTimeout(hold);
+      if (!swipe) return;
+      const t = e.touches[0];
+      const dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) moved = true;
+      if (!swipe.active && dx > 14 && Math.abs(dx) > Math.abs(dy) * 1.5) swipe.active = true;
+      if (swipe.active) { swipe.dx = Math.min(Math.max(dx, 0), 90); b.style.transform = `translateX(${swipe.dx}px)`; }
+    }, { passive: true });
   });
 }
 

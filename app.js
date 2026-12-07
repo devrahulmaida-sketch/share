@@ -1,69 +1,63 @@
-/* beamshare client
- * ---------------------------------------------------------------
- * WebRTC DataChannel file transfer, tuned for speed:
- *  - one channel for control (meta/done/ack) + one per file (ordered, no retransmit stalls)
- *  - 256 KB chunks, up to 16 MB in flight, drained by bufferedamountlow
- *  - 64 KB SCTP max message size, receiver collects into blob
+/* Rahul Share client
+ * WhatsApp-style room chat + file transfer over WebRTC DataChannels (full mesh).
+ * Signalling: ntfy.sh (handshake text only). Chat text and file bytes go device to device,
+ * or through a TURN relay when a direct path is impossible.
  */
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
-const CHUNK = 1024 * 1024;                      // read 1 MB at a time
-// Chromium hard-caps a data channel's send queue at 16 MB — stay well under it.
-const HIGH_WATER = 12 * 1024 * 1024;   // cap is 16 MB, keep 4 MB headroom
+const CHUNK = 1024 * 1024;
+const HIGH_WATER = 12 * 1024 * 1024;
 const LOW_WATER = 3 * 1024 * 1024;
-const SAFE_MSG = 64 * 1024;                     // fallback SCTP max message size
-
+const SAFE_MSG = 64 * 1024;
 const RELAY_ONLY = /[?&]relay=1/.test(location.search);
 const S = {
-  ws: null,
-  role: null,          // 'host' | 'guest'
-  code: null,
-  peers: new Map(),    // peerId -> { pc, ctrl, ready }
-  connected: false,
-  iceServers: [],
-  sending: new Map(),  // fileId -> transfer state
-  incoming: new Map(), // fileId -> { chunks, received, size }
-  recvBlobs: [],
-  stats: { sentBytes: 0, recvBytes: 0, t0: 0 },
+  ws: null, role: null, code: null,
+  peers: new Map(), connected: false, iceServers: [],
+  sending: new Map(), incoming: new Map(), recvBlobs: [],
+  stats: { sentBytes: 0, recvBytes: 0 },
+  msgs: [], groups: new Map(),
 };
 
-/* --------------------------------------------------------------- helpers */
 const human = (n) => {
   if (n < 1024) return `${n} B`;
-  const u = ['KB', 'MB', 'GB', 'TB'];
-  let i = -1;
+  const u = ['KB', 'MB', 'GB', 'TB']; let i = -1;
   do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
   return `${n.toFixed(n < 10 ? 1 : 0)} ${u[i]}`;
 };
-const iconFor = (type = '', name = '') => {
-  const t = type.toLowerCase();
-  const e = (name.split('.').pop() || '').toLowerCase();
-  if (t.startsWith('image/')) return '🖼️';
-  if (t.startsWith('video/')) return '🎬';
-  if (t.startsWith('audio/')) return '🎵';
-  if (t === 'application/pdf' || e === 'pdf') return '📄';
-  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(e)) return '🗜️';
-  if (['doc', 'docx', 'txt', 'md'].includes(e)) return '📝';
-  if (['xls', 'xlsx', 'csv'].includes(e)) return '📊';
-  if (['ppt', 'pptx'].includes(e)) return '📽️';
-  if (['apk', 'exe', 'dmg'].includes(e)) return '📦';
-  return '📁';
-};
+const uid = () => Math.random().toString(36).slice(2, 10);
 const toast = (msg, kind = 'ok') => {
   const el = document.createElement('div');
   el.className = `toast ${kind === 'ok' ? '' : kind}`;
   el.textContent = msg;
   $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), 3000);
+  setTimeout(() => el.remove(), 2800);
 };
-const uid = () => Math.random().toString(36).slice(2, 10);
+const COLORS = ['#6b7c85', '#00a884', '#7f66ff', '#c861f9', '#ff2e74', '#ff8a1f', '#2f7de1', '#e0457b', '#0f9d58', '#b5651d'];
+const initial = (n) => ((n || '?').trim()[0] || '?').toUpperCase();
 
-/* ------------------------------------------------------------------ boot */
+/* ---------------------------------------------------------------- prefs */
+const PK = 'rahulshare_prefs_v1';
+const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+const prefs = Object.assign({
+  name: `${mobile ? 'Phone' : 'Computer'} ${10 + Math.floor(Math.random() * 90)}`,
+  color: Math.floor(Math.random() * COLORS.length), about: 'Rahul Share pe hoon',
+  dark: matchMedia('(prefers-color-scheme: dark)').matches, sound: true, enterSend: true, preview: true,
+}, (() => { try { return JSON.parse(localStorage.getItem(PK)) || {}; } catch { return {}; } })());
+const savePrefs = () => { try { localStorage.setItem(PK, JSON.stringify(prefs)); } catch {} };
+const applyTheme = () => { document.body.classList.toggle('dark', !!prefs.dark); document.querySelector('meta[name=theme-color]').content = prefs.dark ? '#202c33' : '#008069'; };
+applyTheme();
+function setAvatar(el, name, color) { el.textContent = initial(name); el.style.background = COLORS[color % COLORS.length]; }
 
+/* keyboard-safe viewport height */
+function fitVH() { document.documentElement.style.setProperty('--vh', `${(window.visualViewport?.height || innerHeight)}px`); }
+fitVH();
+window.visualViewport?.addEventListener('resize', () => { fitVH(); scrollDown(false); });
+window.addEventListener('resize', fitVH);
 
-/* ----------------------------------------------------------- code inputs */
+/* ---------------------------------------------------------- code inputs */
 const digits = $$('#codeinputs input');
+const getCode = () => digits.map((d) => d.value).join('');
 digits.forEach((inp, i) => {
   inp.addEventListener('input', () => {
     inp.value = inp.value.replace(/\D/g, '').slice(-1);
@@ -80,10 +74,8 @@ digits.forEach((inp, i) => {
     e.preventDefault();
     [...txt].forEach((d, k) => { if (digits[k]) digits[k].value = d; });
     $('#joinBtn').disabled = txt.length !== 3;
-    (digits[Math.min(txt.length, 3) - 1] || digits[0]).focus();
   });
 });
-const getCode = () => digits.map((d) => d.value).join('');
 
 /* ------------------------------------------------------------- websocket */
 /* Serverless signalling: ntfy.sh public pub/sub replaces the Node websocket server.
@@ -194,186 +186,354 @@ function makeSignal() {
   return sig;
 }
 
+
 function connectWS() {
   const ws = makeSignal();
   S.ws = ws;
-  const pill = $('#netpill');
-  pill.classList.remove('on', 'off');
-  pill.classList.add('on');
-  pill.querySelector('span').textContent = 'signalling live';
-  ws.onerror = () => {};
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     switch (m.t) {
-      case 'created':
-        S.role = 'host';
-        enterRoom(m.code, 'host');
-        toast('Room ban gaya — code share karo', 'info');
-        break;
-      case 'joined':
-        S.role = 'guest';
-        enterRoom(m.code, 'guest');
-        break;
+      case 'created': S.role = 'host'; enterRoom(m.code); break;
+      case 'joined': S.role = 'guest'; enterRoom(m.code); break;
       case 'peer':
         Promise.race([S.turnReady, wait(3000)]).then(() => startPeer(m.id, m.initiator));
-        toast('Naya device mil gaya — connecting…', 'info');
         break;
-      case 'sig':
-        onSignal(m.from, m.data);
-        break;
-      case 'peer-left':
-        dropPeer(m.id);
-        toast('Ek device disconnect ho gaya', 'bad');
-        break;
-      case 'error':
-        toast(m.msg || 'error', 'bad');
-        resetJoin();
-        break;
+      case 'sig': onSignal(m.from, m.data); break;
+      case 'peer-left': dropPeer(m.id, true); break;
+      case 'error': toast(m.msg || 'error', 'bad'); resetJoin(); setBusy(false); break;
     }
   };
 }
 connectWS();
 
-/* -------------------------------------------------------------- lobby UI */
-$('#createBtn').addEventListener('click', () => {
-  if (!S.ws || S.ws.readyState !== 1) return toast('Server se connect nahi hua', 'bad');
-  S.ws.send(JSON.stringify({ t: 'create' }));
-});
+/* ------------------------------------------------------------- lobby UI */
+function setBusy(b) { $('#createBtn').disabled = b; $('#createBtn').textContent = b ? 'Ruko…' : 'Naya room banao'; }
+setAvatar($('#lobbyAvatar'), prefs.name, prefs.color);
+$('#lobbyName').value = prefs.name;
+$('#lobbyAvatar').addEventListener('click', () => { prefs.color = (prefs.color + 1) % COLORS.length; savePrefs(); setAvatar($('#lobbyAvatar'), prefs.name, prefs.color); });
+$('#lobbyName').addEventListener('input', (e) => { prefs.name = e.target.value.trim() || 'Guest'; savePrefs(); setAvatar($('#lobbyAvatar'), prefs.name, prefs.color); });
+$('#createBtn').addEventListener('click', () => { setBusy(true); S.ws.send(JSON.stringify({ t: 'create' })); });
 $('#joinBtn').addEventListener('click', joinRoom);
 function joinRoom() {
   const code = getCode();
   if (code.length !== 3) return toast('3 digit ka code daalo', 'bad');
-  if (!S.ws || S.ws.readyState !== 1) return toast('Server se connect nahi hua', 'bad');
+  $('#joinBtn').disabled = true; $('#joinBtn').textContent = '…';
   S.ws.send(JSON.stringify({ t: 'join', code }));
 }
-function resetJoin() { digits.forEach((d) => (d.value = '')); $('#joinBtn').disabled = true; digits[0].focus(); }
-
-function enterRoom(code, role) {
-  S.code = code;
-  $('#lobby').hidden = true;
-  $('#room').hidden = false;
-  $('#bigcode').textContent = code;
-  $('#roleTag').textContent = role === 'host' ? 'host · room' : 'guest · joined';
-  $('#peername').textContent = 'Peer';
-  setPeerState('waiting');
-  if (history.replaceState) history.replaceState({}, '', `/?room=${code}`);
-  if (role === 'host') toast(`Code: ${code}`, 'info');
-}
-
-$('#bigcode').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(S.code); toast(`Code ${S.code} copy ho gaya`); } catch { toast(`Code: ${S.code}`, 'info'); }
-});
-$('#copyCode').addEventListener('click', async () => {
-  const txt = `${location.origin}/?room=${S.code}`;
-  try { await navigator.clipboard.writeText(txt); toast('Link copy ho gaya'); } catch { toast(`Code: ${S.code}`, 'info'); }
-});
-$('#leaveBtn').addEventListener('click', () => {
-  try { S.ws.send(JSON.stringify({ t: 'leave' })); } catch {}
-  teardownPeer();
-  $('#room').hidden = true;
-  $('#lobby').hidden = false;
-  $('#xfersCard').hidden = true;
-  $('#recvCard').hidden = true;
-  history.replaceState({}, '', '/');
-  S.code = null; S.role = null; refreshState();
-  resetJoin();
-});
-
-/* prefill from ?room=123 */
+function resetJoin() { digits.forEach((d) => (d.value = '')); $('#joinBtn').disabled = true; $('#joinBtn').textContent = 'Join'; digits[0].focus(); }
 {
   const r = new URLSearchParams(location.search).get('room');
-  if (r && /^\d{3}$/.test(r)) {
-    [...r].forEach((d, i) => (digits[i].value = d));
-    $('#joinBtn').disabled = false;
-    toast('Code aa gaya — Join dabao', 'info');
+  if (r && /^\d{3}$/.test(r)) { [...r].forEach((d, i) => (digits[i].value = d)); $('#joinBtn').disabled = false; }
+}
+
+function enterRoom(code) {
+  S.code = code; setBusy(false); $('#joinBtn').textContent = 'Join';
+  $('#lobby').hidden = true; $('#room').hidden = false;
+  $('#roomTitle').textContent = `Room ${code}`;
+  $('#roomAvatar').textContent = '#'; $('#roomAvatar').style.background = '#00a884';
+  $('#msgs').innerHTML = ''; S.msgs = []; lastDay = ''; lastSender = null;
+  if (history.replaceState) history.replaceState({}, '', `/?room=${code}`);
+  sys(S.role === 'host' ? `Tune room ${code} banaya. Doosre devices pe Rahul Share kholo aur ye 3-digit code daalo.` : `Tu room ${code} mein aa gaya.`);
+  refreshState();
+}
+
+function leaveRoom() {
+  try { S.ws.send(JSON.stringify({ t: 'leave' })); } catch {}
+  teardownPeers();
+  $('#room').hidden = true; $('#lobby').hidden = false;
+  history.replaceState({}, '', '/');
+  S.code = null; S.role = null; S.msgs = []; resetJoin();
+  closeSheets(); hideMenus();
+}
+
+/* ------------------------------------------------------------- chat UI */
+let lastDay = '', lastSender = null;
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const dayLabel = (ts) => {
+  const d = new Date(ts), t = new Date(); const y = new Date(Date.now() - 864e5);
+  if (d.toDateString() === t.toDateString()) return 'Today';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString();
+};
+const scrollDown = (smooth = true) => { const m = $('#msgs'); if (m) m.scrollTo({ top: m.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); };
+const nearBottom = () => { const m = $('#msgs'); return m.scrollHeight - m.scrollTop - m.clientHeight < 160; };
+const tickSvg = (two) => `<svg viewBox="0 0 24 24">${two ? '<path d="M2 13l4 4L16 7M10 15l2 2L22 7"/>' : '<path d="M5 13l4 4L19 7"/>'}</svg>`;
+
+function sys(text) {
+  const el = document.createElement('div'); el.className = 'sysmsg'; el.textContent = text;
+  $('#msgs').appendChild(el); scrollDown(false);
+}
+function addDay(ts) {
+  const dl = dayLabel(ts);
+  if (dl !== lastDay) { lastDay = dl; const el = document.createElement('div'); el.className = 'sysmsg date'; el.textContent = dl; $('#msgs').appendChild(el); }
+}
+/* m: {id, out, from, color, ts, text?, file?:{name,size,type,url?}, state} */
+function addMessage(m) {
+  const stick = nearBottom() || m.out;
+  addDay(m.ts);
+  const row = document.createElement('div');
+  const first = lastSender !== (m.out ? 'me' : m.fromId);
+  lastSender = m.out ? 'me' : m.fromId;
+  row.className = `msg ${m.out ? 'out' : 'in'}${first ? ' gap' : ''}`;
+  row.id = `m-${m.id}`;
+  const b = document.createElement('div'); b.className = 'bubble';
+  if (!m.out && S.peers.size > 1 && first || (!m.out && first && S.groupNames)) {
+    const w = document.createElement('div'); w.className = 'who'; w.textContent = m.from; w.style.color = COLORS[m.color % COLORS.length]; b.appendChild(w);
   }
+  const body = document.createElement('div'); body.className = 'body'; b.appendChild(body);
+  const meta = document.createElement('div'); meta.className = 'meta';
+  meta.innerHTML = `<span>${fmtTime(m.ts)}</span>${m.out ? `<span class="ticks">${tickSvg(false)}</span>` : ''}`;
+  b.appendChild(meta);
+  row.appendChild(b); $('#msgs').appendChild(row);
+  m.el = row; m.body = body; m.metaEl = meta;
+  S.msgs.push(m);
+  renderBody(m);
+  applySearch();
+  if (stick) scrollDown(false);
+  return m;
+}
+const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f|\s){1,6}$/u;
+function renderBody(m) {
+  const body = m.body; body.innerHTML = '';
+  if (m.text != null) {
+    const t = document.createElement('div'); t.className = 'text' + (EMOJI_ONLY.test(m.text) ? ' big' : '');
+    t.textContent = m.text; t.dataset.raw = m.text; body.appendChild(t);
+    return;
+  }
+  const f = m.file; if (!f) return;
+  const isImg = /^image\//.test(f.type), isVid = /^video\//.test(f.type), isAud = /^audio\//.test(f.type);
+  if (f.url && isImg && prefs.preview) {
+    const a = document.createElement('div'); a.className = 'media'; const im = new Image(); im.src = f.url; im.alt = f.name; im.onload = () => { if (m.stick) scrollDown(false); };
+    a.appendChild(im); a.onclick = () => openViewer(f); body.appendChild(a);
+  } else if (f.url && isVid && prefs.preview) {
+    const a = document.createElement('div'); a.className = 'media'; const v = document.createElement('video'); v.src = f.url; v.controls = true; v.playsInline = true; v.preload = 'metadata'; a.appendChild(v); body.appendChild(a);
+  } else if (f.url && isAud) {
+    const au = document.createElement('audio'); au.src = f.url; au.controls = true; body.appendChild(au);
+  }
+  const card = document.createElement('div'); card.className = 'filecard' + (m.state === 'failed' ? ' failed' : '');
+  const ext = (f.name.split('.').pop() || 'file').slice(0, 4);
+  const sub = m.state === 'failed' ? `Fail: ${m.err || 'send nahi hua'}` : m.state === 'done' ? human(f.size) : m.state === 'recv' || m.state === 'send' ? `${human(f.size)} · ${Math.round((m.pct || 0))}%${m.speed ? ' · ' + m.speed : ''}` : human(f.size);
+  card.innerHTML = `<div class="fico"></div><div class="finfo"><div class="fname"></div><div class="fsub"></div><div class="prog"><i></i></div></div>`;
+  card.querySelector('.fico').textContent = ext;
+  card.querySelector('.fname').textContent = f.name;
+  card.querySelector('.fsub').textContent = sub;
+  card.querySelector('.prog i').style.width = `${m.state === 'done' ? 0 : m.pct || 0}%`;
+  if (m.state === 'done' && m.state !== 'failed') card.querySelector('.prog').hidden = true;
+  if (f.url && m.state === 'done') {
+    const a = document.createElement('a'); a.className = 'dl'; a.href = f.url; a.download = f.name; a.setAttribute('aria-label', 'Save');
+    a.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>'; card.appendChild(a);
+  }
+  if (!(isAud && f.url) && !((isImg || isVid) && f.url && prefs.preview) || m.state !== 'done') body.appendChild(card);
+  else if (isImg || isVid) { /* preview shows; add small save link */ const a = document.createElement('a'); a.className = 'linkbtn tiny'; a.href = f.url; a.download = f.name; a.textContent = `Save · ${human(f.size)}`; body.appendChild(a); }
+  else if (isAud) { const a = document.createElement('a'); a.className = 'linkbtn tiny'; a.href = f.url; a.download = f.name; a.textContent = `Save · ${human(f.size)}`; body.appendChild(a); }
+  m.stick = false;
+}
+function setTicks(m, cls) {
+  const t = m.metaEl?.querySelector('.ticks'); if (!t) return;
+  t.innerHTML = tickSvg(cls !== 'sent'); t.classList.toggle('read', cls === 'read');
+}
+function openViewer(f) {
+  const body = $('#viewerBody'); body.innerHTML = ''; const im = new Image(); im.src = f.url; body.appendChild(im); $('#viewer').hidden = false;
+}
+$('#viewerClose').onclick = () => ($('#viewer').hidden = true);
+$('#viewer').onclick = (e) => { if (e.target.id === 'viewer') $('#viewer').hidden = true; };
+
+/* search */
+function applySearch() {
+  const q = ($('#searchInput').value || '').trim().toLowerCase();
+  let n = 0;
+  for (const m of S.msgs) {
+    const hay = (m.text ?? m.file?.name ?? '').toLowerCase();
+    const hit = !q || hay.includes(q);
+    m.el.style.display = hit ? '' : 'none';
+    const t = m.el.querySelector('.text');
+    if (t && m.text != null) {
+      if (q && hit) { const i = hay.indexOf(q); t.innerHTML = ''; t.append(m.text.slice(0, i)); const mk = document.createElement('mark'); mk.textContent = m.text.slice(i, i + q.length); t.append(mk, m.text.slice(i + q.length)); }
+      else t.textContent = m.text;
+    }
+    if (q && hit) n++;
+  }
+  $('#searchCount').textContent = q ? `${n} mila` : '';
+}
+$('#searchBtn').onclick = () => { $('#searchbar').hidden = false; $('#searchInput').focus(); };
+$('#searchClose').onclick = () => { $('#searchbar').hidden = true; $('#searchInput').value = ''; applySearch(); };
+$('#searchInput').addEventListener('input', applySearch);
+
+/* menu */
+const hideMenus = () => { $('#menu').hidden = true; $('#attachSheet').hidden = true; $('#emojiPanel').hidden = true; };
+$('#menuBtn').onclick = (e) => { e.stopPropagation(); const v = $('#menu').hidden; hideMenus(); $('#menu').hidden = !v; };
+document.addEventListener('click', (e) => { if (!e.target.closest('#menu,#attachSheet,#emojiPanel,#attachBtn,#emojiBtn,#menuBtn')) hideMenus(); });
+$('#menu').addEventListener('click', (e) => {
+  const act = e.target.dataset.act; if (!act) return; hideMenus();
+  if (act === 'info') openSheet('sheetInfo');
+  else if (act === 'profile') openSheet('sheetProfile');
+  else if (act === 'settings') openSheet('sheetSettings');
+  else if (act === 'copy') copyInvite();
+  else if (act === 'clear') { $('#msgs').innerHTML = ''; S.msgs = []; lastDay = ''; lastSender = null; sys('Chat saaf kar di (sirf is device pe).'); }
+  else if (act === 'leave') leaveRoom();
+});
+async function copyInvite() { const t = `${location.origin}/?room=${S.code}`; try { await navigator.clipboard.writeText(t); toast('Invite link copy ho gaya'); } catch { toast(`Code: ${S.code}`); } }
+$('#infoCopy').onclick = copyInvite;
+$('#backBtn').onclick = () => { if (confirm('Room chhodna hai?')) leaveRoom(); };
+$('#headText').onclick = () => openSheet('sheetInfo');
+$('#roomAvatar').onclick = () => openSheet('sheetInfo');
+
+/* sheets */
+function openSheet(id) {
+  closeSheets(); $('#scrim').hidden = false; $(`#${id}`).hidden = false;
+  if (id === 'sheetInfo') renderInfo();
+  if (id === 'sheetProfile') { $('#profName').value = prefs.name; $('#profAbout').value = prefs.about; setAvatar($('#profAvatar'), prefs.name, prefs.color); }
+  if (id === 'sheetSettings') { $('#setDark').checked = prefs.dark; $('#setSound').checked = prefs.sound; $('#setEnter').checked = prefs.enterSend; $('#setPrev').checked = prefs.preview; }
+}
+function closeSheets() { $$('.sheet').forEach((s) => (s.hidden = true)); $('#scrim').hidden = true; }
+$('#scrim').onclick = closeSheets;
+$$('[data-close]').forEach((b) => (b.onclick = closeSheets));
+function renderInfo() {
+  $('#infoCode').textContent = `Room ${S.code}`; $('#infoBig').textContent = S.code;
+  const list = $('#infoList'); list.innerHTML = '';
+  const rows = [{ name: `${prefs.name} (tu)`, color: prefs.color, sub: prefs.about }];
+  for (const P of S.peers.values()) rows.push({ name: P.prof?.name || 'Device', color: P.prof?.color ?? 0, sub: P.ready ? `connected · ${P.route === 'relay' ? 'relay' : 'p2p'}` : P.failed ? 'connect nahi hua' : 'connecting…' });
+  $('#infoCount').textContent = `${rows.length} device${rows.length > 1 ? 's' : ''}`;
+  for (const r of rows) {
+    const d = document.createElement('div'); d.className = 'peerrow';
+    d.innerHTML = '<div class="avatar sm"></div><div class="nm"><div class="n"></div><small></small></div>';
+    setAvatar(d.querySelector('.avatar'), r.name, r.color); d.querySelector('.n').textContent = r.name; d.querySelector('small').textContent = r.sub; list.appendChild(d);
+  }
+  const routes = [...S.peers.values()].filter((p) => p.ready).map((p) => p.route);
+  $('#infoRoute').textContent = !routes.length ? 'koi device connected nahi' : routes.every((r) => r !== 'relay') ? 'seedha device se device (p2p)' : 'relay se connected';
+}
+$('#profName').addEventListener('input', (e) => { prefs.name = e.target.value.trim() || 'Guest'; savePrefs(); setAvatar($('#profAvatar'), prefs.name, prefs.color); $('#lobbyName').value = prefs.name; broadcastProfile(); });
+$('#profAbout').addEventListener('input', (e) => { prefs.about = e.target.value; savePrefs(); broadcastProfile(); });
+$('#profAvatar').onclick = () => { prefs.color = (prefs.color + 1) % COLORS.length; savePrefs(); setAvatar($('#profAvatar'), prefs.name, prefs.color); broadcastProfile(); };
+$('#setDark').onchange = (e) => { prefs.dark = e.target.checked; savePrefs(); applyTheme(); };
+$('#setSound').onchange = (e) => { prefs.sound = e.target.checked; savePrefs(); };
+$('#setEnter').onchange = (e) => { prefs.enterSend = e.target.checked; savePrefs(); };
+$('#setPrev').onchange = (e) => { prefs.preview = e.target.checked; savePrefs(); };
+
+/* composer */
+const input = $('#msgInput');
+const syncTyping = () => {
+  input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 132) + 'px';
+  $('#composer').classList.toggle('typing', input.value.trim().length > 0);
+};
+input.addEventListener('input', syncTyping);
+input.addEventListener('focus', () => { hideMenus(); setTimeout(() => scrollDown(false), 300); });
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && prefs.enterSend && !mobile) { e.preventDefault(); sendText(); }
+});
+function sendText() {
+  const text = input.value.trim(); if (!text) return;
+  if (!liveCount()) { toast('Abhi koi device connected nahi hai', 'bad'); return; }
+  const id = uid(), ts = Date.now();
+  const m = addMessage({ id, out: true, from: prefs.name, color: prefs.color, ts, text, acks: new Set() });
+  S.groups.set(id, { m, need: new Set([...S.peers.values()].filter((p) => p.ready).map((p) => p.id)) });
+  for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'chat', id, text, ts });
+  setTicks(m, 'sent');
+  input.value = ''; syncTyping(); input.focus();
+}
+const EMOJIS = '😀 😂 🤣 😊 😍 😘 😎 🤔 😢 😭 😡 👍 👎 👏 🙏 🔥 ❤️ 💯 🎉 🥳 😴 🤝 👀 🙌 💪 😅 😉 🥰 😇 🤗 😜 🤩 😬 🙄 😏 🤯 😱 🤡 💀 👋 ✌️ 🤞 👌 🫡 ✅ ❌ ⭐ 🎁 📎 📷 🎵 📄 🚀 ⚡ 🍕 ☕ 🎮 ⚽ 🏏'.split(' ');
+$('#emojiPanel').innerHTML = EMOJIS.map((e) => `<button>${e}</button>`).join('');
+$('#emojiPanel').addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON') { const p = input.selectionStart ?? input.value.length; input.value = input.value.slice(0, p) + e.target.textContent + input.value.slice(p); syncTyping(); } });
+$('#emojiBtn').onclick = (e) => { e.stopPropagation(); const v = $('#emojiPanel').hidden; hideMenus(); $('#emojiPanel').hidden = !v; };
+$('#attachBtn').onclick = (e) => { e.stopPropagation(); const v = $('#attachSheet').hidden; hideMenus(); $('#attachSheet').hidden = !v; };
+$('#camBtn').onclick = () => $('#fCam').click();
+const PICK = { doc: '#fDoc', media: '#fMedia', camera: '#fCam', audio: '#fAudio', gif: '#fGif', any: '#fDoc' };
+$('#attachSheet').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; hideMenus(); $(PICK[b.dataset.pick]).click(); });
+['#fDoc', '#fMedia', '#fCam', '#fAudio', '#fGif'].forEach((s) => $(s).addEventListener('change', (e) => { handleFiles([...e.target.files]); e.target.value = ''; }));
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => { e.preventDefault(); if (S.code && e.dataTransfer?.files?.length) handleFiles([...e.dataTransfer.files]); });
+document.addEventListener('paste', (e) => { if (!S.code) return; const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); handleFiles(fs); } });
+
+/* send button: tap = send text, hold (empty box) = record voice note */
+const fab = $('#sendBtn');
+let rec = null, holding = false;
+fab.addEventListener('click', () => { if (input.value.trim()) sendText(); });
+fab.addEventListener('pointerdown', async (e) => {
+  if (input.value.trim()) return;
+  e.preventDefault();
+  if (!liveCount()) return toast('Abhi koi device connected nahi hai', 'bad');
+  try { fab.setPointerCapture(e.pointerId); } catch {}
+  const startX = e.clientX; const t0 = Date.now();
+  holding = true;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast('Mic permission nahi mili', 'bad'); }
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  const chunks = []; mr.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+  rec = { mr, stream, cancel: false, startX, t0, chunks, mime: mr.mimeType || mime || 'audio/webm' };
+  mr.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    clearInterval(rec?.timer); $('#recbar').hidden = true; fab.classList.remove('rec');
+    const r = rec; rec = null;
+    if (r.cancel || Date.now() - r.t0 < 600) return;
+    const ext = /mp4/.test(r.mime) ? 'm4a' : /ogg/.test(r.mime) ? 'ogg' : 'webm';
+    handleFiles([new File(r.chunks, `voice-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.${ext}`, { type: r.mime.split(';')[0] })]);
+  };
+  if (!holding) { stream.getTracks().forEach((t) => t.stop()); rec = null; return; }
+  mr.start(); fab.classList.add('rec'); $('#recbar').hidden = false;
+  rec.timer = setInterval(() => { const s = Math.floor((Date.now() - rec.t0) / 1000); $('#recTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 250);
+  if (rec.released) mr.stop();
+});
+const endRec = (cancelIf) => (e) => {
+  holding = false;
+  if (!rec) return;
+  if (cancelIf && e.clientX - rec.startX > -80) { /* normal release */ }
+  else if (cancelIf) rec.cancel = true;
+  if (rec.mr.state === 'recording') rec.mr.stop(); else rec.released = true;
+};
+fab.addEventListener('pointerup', endRec(true));
+fab.addEventListener('pointercancel', () => { holding = false; if (rec) { rec.cancel = true; if (rec.mr.state === 'recording') rec.mr.stop(); else rec.released = true; } });
+$('#recCancel').onclick = () => { if (rec) { rec.cancel = true; rec.mr.stop(); } };
+fab.addEventListener('contextmenu', (e) => e.preventDefault());
+
+/* ------------------------------------------------------------ status */
+const beep = () => {
+  if (!prefs.sound) return;
+  try { const c = (beep.c ||= new (window.AudioContext || window.webkitAudioContext)()); const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; g.gain.value = 0.05; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.1); } catch {}
+};
+const liveCount = () => [...S.peers.values()].filter((p) => p.ready).length;
+function setBanner(text, err) { const b = $('#banner'); b.hidden = !text; b.textContent = text || ''; b.classList.toggle('err', !!err); }
+function refreshState() {
+  const n = liveCount(); S.connected = n > 0;
+  const sub = $('#roomSub');
+  const names = [...S.peers.values()].filter((p) => p.ready).map((p) => p.prof?.name || 'Device');
+  if (n > 0) {
+    const relay = [...S.peers.values()].some((p) => p.ready && p.route === 'relay');
+    sub.textContent = `${[prefs.name + ' (tu)', ...names].join(', ')} · ${relay ? 'relay' : 'p2p'}`;
+    setBanner(relay ? 'Relay se connected. Badi files pe relay ki limit lag sakti hai.' : '', false);
+  } else if (S.peers.size && [...S.peers.values()].every((p) => p.failed)) {
+    sub.textContent = 'connect nahi hua';
+  } else sub.textContent = S.peers.size ? 'connecting… (network check ho raha hai)' : 'koi device nahi. Code share karo';
+  if (!n && !S.peers.size) setBanner('', false);
 }
 
 /* --------------------------------------------------------------- WebRTC */
-function setPeerState(state, text) {
-  const chip = $('#statechip');
-  const wire = $('#wire');
-  const them = $('.peer.them');
-  chip.className = 'statechip';
-  if (state === 'waiting') {
-    chip.classList.add('wait');
-    chip.querySelector('span').textContent = 'waiting for peer…';
-    wire.classList.remove('live');
-    them.classList.remove('on');
-    $('#dzsub').textContent = 'peer connect hone ka wait karo…';
-    $('#roomHint').textContent = 'Doosre device pe ye code daalo — connect hote hi transfer shuru kar sakte ho.';
-  } else if (state === 'connecting') {
-    chip.classList.add('wait');
-    chip.querySelector('span').textContent = text || 'connecting…';
-    them.classList.remove('on');
-  } else if (state === 'failed') {
-    chip.classList.add('wait');
-    chip.querySelector('span').textContent = text || 'connect nahi hua';
-    them.classList.remove('on');
-    $('#roomHint').textContent = text || '';
-  } else if (state === 'live') {
-    chip.classList.add('live');
-    const rt = [...S.peers.values()].some((p) => p.ready && p.route === 'relay');
-    chip.querySelector('span').textContent = rt ? 'connected · relay' : 'connected · p2p';
-    wire.classList.add('live');
-    them.classList.add('on');
-    $('#dzsub').textContent = 'ya click karke choose karo · multiple allowed';
-    $('#roomHint').textContent = 'Connected 🎉 — files drop karo, doosre device pe turant aayengi.';
-  }
-  $('#dropzone').classList.toggle('armed', state === 'live');
-  S.connected = state === 'live';
-}
-
-const sendSig = (to, data) => S.ws.send(JSON.stringify({ t: 'sig', to, data }));
-const liveCount = () => [...S.peers.values()].filter((p) => p.ready).length;
-function refreshState() {
-  const n = liveCount();
-  S.connected = n > 0;
-  if (n > 0) setPeerState('live');
-  else if (S.peers.size && [...S.peers.values()].every((p) => p.failed)) { /* keep failure text */ }
-  else setPeerState(S.peers.size ? 'connecting' : 'waiting');
-  $('#peername').textContent = n > 1 ? `${n} devices` : 'Peer';
-}
-
 async function routeOf(pc) {
   try {
-    const stats = await pc.getStats();
-    let pair; const cands = {};
+    const stats = await pc.getStats(); let pair; const cands = {};
     stats.forEach((r) => { if (r.type === 'local-candidate') cands[r.id] = r; if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
     const l = pair && cands[pair.localCandidateId];
     return l ? (l.candidateType === 'relay' ? 'relay' : 'direct') : 'direct';
   } catch { return 'direct'; }
 }
+const sendSig = (to, data) => S.ws.send(JSON.stringify({ t: 'sig', to, data }));
+const ctrlSend = (P, o) => { try { P.ctrl.send(JSON.stringify(o)); } catch {} };
+const broadcastProfile = () => { for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'prof', name: prefs.name, color: prefs.color, about: prefs.about }); };
 
 function startPeer(id, initiator) {
   if (S.peers.has(id)) return S.peers.get(id);
   const pc = new RTCPeerConnection({ iceServers: S.iceServers, bundlePolicy: 'max-bundle', iceTransportPolicy: RELAY_ONLY ? 'relay' : 'all' });
-  const P = { id, pc, ctrl: null, ready: false, short: id.slice(0, 4) };
+  const P = { id, pc, ctrl: null, ready: false, short: id.slice(0, 4), prof: null };
   S.peers.set(id, P);
-  setPeerState('connecting');
-
-  pc.oniceconnectionstatechange = () => {
-    const st = pc.iceConnectionState;
-    if (!P.ready && ['checking', 'new'].includes(st)) setPeerState('connecting', 'connecting… (network check ho raha hai)');
-    if (st === 'failed') peerFailed(P);
-  };
+  refreshState();
   pc.onconnectionstatechange = async () => {
     const st = pc.connectionState;
-    if (st === 'connected') {
-      clearTimeout(P.timer);
-      P.route = await routeOf(pc);
-      toast(P.route === 'relay' ? 'Connected (relay) 🚀' : 'Connected — ab file bhejo 🚀');
-      refreshState();
-    } else if (st === 'failed') {
-      peerFailed(P);
-    } else if (st === 'closed') {
-      dropPeer(id);
-    }
+    if (st === 'connected') { clearTimeout(P.timer); P.route = await routeOf(pc); refreshState(); }
+    else if (st === 'failed') peerFailed(P);
+    else if (st === 'closed') dropPeer(id);
   };
-  pc.ondatachannel = (e) => {
-    if (e.channel.label === 'ctrl') attachCtrl(P, e.channel);
-    else attachFileChannel(P, e.channel);
-  };
+  pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === 'failed') peerFailed(P); };
+  pc.ondatachannel = (e) => { if (e.channel.label === 'ctrl') attachCtrl(P, e.channel); else attachFileChannel(P, e.channel); };
   if (initiator) {
     attachCtrl(P, pc.createDataChannel('ctrl', { ordered: true }));
     pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => gathered(pc)).then(() => sendSig(id, { sdp: pc.localDescription }));
@@ -381,9 +541,6 @@ function startPeer(id, initiator) {
   P.timer = setTimeout(() => { if (!P.ready) peerFailed(P); }, 25000);
   return P;
 }
-
-/* wait for ICE gathering to finish (non-trickle: one SDP with all candidates, so nothing is lost
-   or rate limited on the signalling relay). Capped so a slow TURN never blocks pairing. */
 function gathered(pc) {
   return new Promise((res) => {
     if (pc.iceGatheringState === 'complete') return res();
@@ -393,365 +550,162 @@ function gathered(pc) {
     pc.addEventListener('icegatheringstatechange', chk);
   });
 }
-
 function peerFailed(P) {
   if (!S.peers.has(P.id) || P.ready) return;
-  const msg = S.hasTurn
-    ? 'Connect nahi ho paya. Dono devices pe page reload karke dobara try karo.'
-    : 'Connect nahi ho paya (network seedha connection nahi hone deta). Dono devices ko ek hi wifi pe try karo ya reload karo.';
-  P.failed = true;
-  setPeerState('failed', msg);
+  P.failed = true; refreshState();
+  setBanner('Connect nahi ho paya. Dono devices pe page reload karke dobara try karo.', true);
 }
-
 async function onSignal(from, data) {
   const P = S.peers.get(from) || startPeer(from, false);
   const pc = P.pc;
   try {
     if (data.sdp) {
       await pc.setRemoteDescription(data.sdp);
-      if (data.sdp.type === 'offer') {
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await gathered(pc);
-        sendSig(from, { sdp: pc.localDescription });
-      }
-    } else if (data.candidate) {
-      await pc.addIceCandidate(data.candidate).catch(() => {});
-    }
-    if (data.sdp) P.gotSdp = true;
+      if (data.sdp.type === 'offer') { const a = await pc.createAnswer(); await pc.setLocalDescription(a); await gathered(pc); sendSig(from, { sdp: pc.localDescription }); }
+    } else if (data.candidate) await pc.addIceCandidate(data.candidate).catch(() => {});
   } catch (e) { console.warn('signal', e); }
 }
-
-function dropPeer(id) {
-  const P = S.peers.get(id);
-  if (!P) return;
-  S.peers.delete(id);
-  try { P.pc.close(); } catch {}
+function dropPeer(id, announce) {
+  const P = S.peers.get(id); if (!P) return;
+  S.peers.delete(id); try { P.pc.close(); } catch {}
+  if (P.joinedShown) sys(`${P.prof?.name || 'Ek device'} chala gaya`);
   refreshState();
 }
-
-function teardownPeer() {
-  for (const id of [...S.peers.keys()]) { const P = S.peers.get(id); try { P.pc.close(); } catch {} }
-  S.peers.clear();
-  S.connected = false;
-  S.sending.clear();
-  S.incoming.clear();
+function teardownPeers() {
+  for (const P of S.peers.values()) { try { P.pc.close(); } catch {} }
+  S.peers.clear(); S.connected = false; S.sending.clear(); S.incoming.clear(); S.groups.clear();
 }
 
 function attachCtrl(P, ch) {
-  P.ctrl = ch;
-  ch.binaryType = 'arraybuffer';
-  ch.onopen = () => { P.ready = true; P.failed = false; clearTimeout(P.timer); refreshState(); flushQueue(); };
+  P.ctrl = ch; ch.binaryType = 'arraybuffer';
+  const open = () => {
+    P.ready = true; P.failed = false; clearTimeout(P.timer);
+    routeOf(P.pc).then((r) => { P.route = r; refreshState(); });
+    ctrlSend(P, { t: 'prof', name: prefs.name, color: prefs.color, about: prefs.about });
+    refreshState();
+  };
+  ch.onopen = open; if (ch.readyState === 'open') open();
   ch.onclose = () => { P.ready = false; refreshState(); };
-  if (ch.readyState === 'open') { P.ready = true; refreshState(); flushQueue(); }
   ch.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (m.t === 'meta') {
-      // mutate in place: the file channel already holds a reference to this record
+    if (m.t === 'prof') {
+      const first = !P.prof; P.prof = { name: m.name, color: m.color, about: m.about };
+      if (first && !P.joinedShown) { P.joinedShown = true; sys(`${m.name} aa gaya`); beep(); }
+      refreshState();
+      if (!$('#sheetInfo').hidden) renderInfo();
+    } else if (m.t === 'chat') {
+      addMessage({ id: `${P.id}-${m.id}`, out: false, fromId: P.id, from: P.prof?.name || 'Device', color: P.prof?.color ?? 0, ts: m.ts || Date.now(), text: m.text });
+      ctrlSend(P, { t: 'ack', id: m.id }); beep();
+    } else if (m.t === 'ack') {
+      const g = S.groups.get(m.id); if (!g) return;
+      g.need.delete(P.id); setTicks(g.m, g.need.size ? 'sent' : 'read');
+      if (g.m.acks) g.m.acks.add(P.id);
+      if (g.m.file && !g.need.size) setTicks(g.m, 'read'); else if (g.m.file) setTicks(g.m, 'sent');
+    } else if (m.t === 'meta') {
       const rec = S.incoming.get(m.id) || { chunks: [], received: 0 };
-      rec.name = m.name; rec.size = m.size; rec.type = m.type;
-      S.incoming.set(m.id, rec);
-      addIncomingRow(m.id, m.name, m.size, m.type);
-      maybeFinalize(m.id);
-    } else if (m.t === 'end') {
-      const rec = S.incoming.get(m.id);
-      if (rec) rec.endSeen = true;
-    } else if (m.t === 'accept') {
-      /* receiver ready → sender was already streaming */
-    }
+      Object.assign(rec, { name: m.name, size: m.size, type: m.type, P });
+      if (!rec.msg) rec.msg = addMessage({ id: `${P.id}-${m.id}`, out: false, fromId: P.id, from: P.prof?.name || 'Device', color: P.prof?.color ?? 0, ts: m.ts || Date.now(), file: { name: m.name, size: m.size, type: m.type }, state: 'recv', pct: 0, stick: true });
+      S.incoming.set(m.id, rec); maybeFinalize(m.id);
+    } else if (m.t === 'end') { const rec = S.incoming.get(m.id); if (rec) rec.endSeen = true; }
   };
 }
 
 /* ---------------------------------------------------------- send pipeline */
-let pendingFiles = [];
-function flushQueue() {
-  if (!S.connected) return;
-  const files = pendingFiles.splice(0);
+function handleFiles(files) {
+  if (!files.length) return;
+  if (!liveCount()) { toast('Abhi koi device connected nahi hai', 'bad'); return; }
   for (const f of files) queueSend(f);
 }
-
 function queueSend(file) {
-  // send to every connected device (mesh)
-  for (const P of S.peers.values()) if (P.ready) queueSendTo(P, file);
+  const gid = uid();
+  const url = /^(image|video|audio)\//.test(file.type) ? URL.createObjectURL(file) : null;
+  const m = addMessage({ id: gid, out: true, from: prefs.name, color: prefs.color, ts: Date.now(), file: { name: file.name, size: file.size, type: file.type, url }, state: 'send', pct: 0, stick: true });
+  const peers = [...S.peers.values()].filter((p) => p.ready);
+  const grp = { m, file, sts: [], need: new Set(peers.map((p) => p.id)), t0: performance.now(), lastT: performance.now(), lastB: 0 };
+  S.groups.set(gid, grp);
+  for (const P of peers) { const st = { id: gid, P, file, sent: 0, grp, done: false }; grp.sts.push(st); S.sending.set(`${gid}:${P.id}`, st); pump(st); }
 }
-
-function queueSendTo(P, file) {
-  const id = uid();
-  const state = { id, P, file, sent: 0, started: performance.now(), lastT: performance.now(), lastBytes: 0, done: false };
-  S.sending.set(id, state);
-  addXferRow(state);
-  pump(id);
+function groupProgress(grp) {
+  const tot = grp.sts.reduce((a, s) => a + s.sent, 0) / Math.max(1, grp.sts.length);
+  const m = grp.m; m.pct = Math.min(100, (tot / Math.max(1, grp.file.size)) * 100);
+  const now = performance.now();
+  if (now - grp.lastT > 400) { const bps = ((tot - grp.lastB) / (now - grp.lastT)) * 1000; m.speed = `${human(bps)}/s`; grp.lastT = now; grp.lastB = tot; }
+  else if (m.pct < 100) { /* throttle re-render */ }
+  if (now - (grp.lastR || 0) > 200) { grp.lastR = now; renderBody(m); }
+  if (grp.sts.every((s) => s.done)) { m.state = 'done'; m.speed = ''; setTicks(m, 'sent'); renderBody(m); S.stats.sentBytes += grp.file.size; }
 }
-
-async function pump(id) {
-  const st = S.sending.get(id);
-  if (!st) return;
-  const { file } = st;
-
+async function pump(st) {
+  const { file, grp } = st; const P = st.P;
   let ch;
-  try {
-    ch = st.P.pc.createDataChannel(`f-${id}`, { ordered: true });
-  } catch (e) {
-    return failXfer(st, 'channel error');
-  }
-  ch.binaryType = 'arraybuffer';
-  ch.bufferedAmountLowThreshold = LOW_WATER;
-
+  try { ch = P.pc.createDataChannel(`f-${st.id}`, { ordered: true }); } catch { return failSend(st, 'channel error'); }
+  ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = LOW_WATER;
   ch.onopen = async () => {
-    const maxMsg = Math.max(SAFE_MSG, st.P.pc?.sctp?.maxMessageSize || 0);
-    st.P.ctrl.send(JSON.stringify({ t: 'meta', id, name: file.name, size: file.size, type: file.type || 'application/octet-stream' }));
+    const maxMsg = Math.max(SAFE_MSG, P.pc?.sctp?.maxMessageSize || 0);
+    ctrlSend(P, { t: 'meta', id: st.id, name: file.name, size: file.size, type: file.type || 'application/octet-stream', ts: Date.now() });
     let offset = 0;
     try {
       while (offset < file.size) {
         if (ch.readyState !== 'open') throw new Error('channel closed');
         await drain(ch);
-        const slice = file.slice(offset, Math.min(offset + CHUNK, file.size));
-        const buf = await slice.arrayBuffer();
-        // never exceed the peer's SCTP max message size
+        const buf = await file.slice(offset, Math.min(offset + CHUNK, file.size)).arrayBuffer();
         for (let p = 0; p < buf.byteLength; p += maxMsg) {
           const len = Math.min(maxMsg, buf.byteLength - p);
-          // zero-copy view — slicing would duplicate every byte we send
-          const piece = p === 0 && len === buf.byteLength ? buf : new Uint8Array(buf, p, len);
-          await sendWithBackpressure(ch, piece);
+          await sendWithBackpressure(ch, p === 0 && len === buf.byteLength ? buf : new Uint8Array(buf, p, len));
         }
-        offset += buf.byteLength;
-        st.sent = offset;
-        updateXfer(st);
+        offset += buf.byteLength; st.sent = offset; groupProgress(grp);
       }
-      st.P.ctrl.send(JSON.stringify({ t: 'end', id }));
-      st.done = true;
-      markXferDone(st);
-      S.stats.sentBytes += file.size;
-    } catch (e) {
-      failXfer(st, e.message || 'send failed');
-    } finally {
-      // give the SCTP buffer a moment to flush, then close: the receiver
-      // finalizes the blob on channel close, so ordering is guaranteed.
-      const waitDrain = setInterval(() => {
-        if (ch.bufferedAmount === 0 || ch.readyState !== 'open') {
-          clearInterval(waitDrain);
-          try { ch.close(); } catch {}
-        }
-      }, 60);
-      setTimeout(() => { clearInterval(waitDrain); try { ch.close(); } catch {} }, 20000);
+      ctrlSend(P, { t: 'end', id: st.id });
+      st.done = true; groupProgress(grp);
+    } catch (e) { failSend(st, e.message || 'send failed'); }
+    finally {
+      const w = setInterval(() => { if (ch.bufferedAmount === 0 || ch.readyState !== 'open') { clearInterval(w); try { ch.close(); } catch {} } }, 60);
+      setTimeout(() => { clearInterval(w); try { ch.close(); } catch {} }, 20000);
     }
   };
 }
-
-/* wait until the channel's send queue has room (never hangs: 250ms poll fallback) */
+function failSend(st, msg) { const m = st.grp.m; m.state = 'failed'; m.err = msg; renderBody(m); toast(`Fail: ${st.file.name}`, 'bad'); }
 function drain(ch) {
   if (ch.bufferedAmount <= HIGH_WATER) return Promise.resolve();
-  return new Promise((res) => {
-    const done = () => { ch.removeEventListener('bufferedamountlow', done); clearTimeout(t); res(); };
-    const t = setTimeout(done, 250);
-    ch.addEventListener('bufferedamountlow', done);
-  });
+  return new Promise((res) => { const done = () => { ch.removeEventListener('bufferedamountlow', done); clearTimeout(t); res(); }; const t = setTimeout(done, 250); ch.addEventListener('bufferedamountlow', done); });
 }
-
-/* send one SCTP message — waits for room, retries the queue-full error,
-   and NEVER drops a piece (a dropped piece = corrupt file). */
 async function sendWithBackpressure(ch, piece) {
   for (let tries = 0; tries < 4000; tries++) {
     if (ch.readyState !== 'open') throw new Error('channel closed');
     if (ch.bufferedAmount > HIGH_WATER) { await drain(ch); continue; }
-    try {
-      ch.send(piece);
-      return;
-    } catch (e) {
-      if (!/queue is full|still in use|not open/i.test(e.message)) throw e;
-      await drain(ch);
-    }
+    try { ch.send(piece); return; } catch (e) { if (!/queue is full|still in use|not open/i.test(e.message)) throw e; await drain(ch); }
   }
   throw new Error('send queue stuck');
 }
 
-function addXferRow(st) {
-  $('#xfersCard').hidden = false;
-  const el = document.createElement('div');
-  el.className = 'xfer';
-  el.id = `x-${st.id}`;
-  el.innerHTML = `
-    <div class="xfer-top">
-      <span class="xfer-ico">${iconFor(st.file.type, st.file.name)}</span>
-      <span class="xfer-name"></span>
-      <span class="xfer-state">0%</span>
-    </div>
-    <div class="bar"><i></i></div>
-    <div class="xfer-meta"><span class="speed">connecting…</span><span class="size"></span></div>`;
-  el.querySelector('.xfer-name').textContent = st.file.name + (S.peers.size > 1 ? ` → ${st.P.short}` : '');
-  el.querySelector('.size').textContent = human(st.file.size);
-  $('#xfers').prepend(el);
-}
-
-function updateXfer(st) {
-  const el = document.getElementById(`x-${st.id}`);
-  if (!el) return;
-  const pct = Math.min(100, (st.sent / st.file.size) * 100);
-  el.querySelector('.bar > i').style.width = `${pct.toFixed(1)}%`;
-  el.querySelector('.xfer-state').textContent = `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
-  const now = performance.now();
-  if (now - st.lastT > 400) {
-    const bps = ((st.sent - st.lastBytes) / (now - st.lastT)) * 1000;
-    const eta = bps > 0 ? (st.file.size - st.sent) / bps : 0;
-    el.querySelector('.speed').textContent = `${human(bps)}/s · ${eta > 60 ? `${Math.ceil(eta / 60)}m` : `${Math.ceil(eta)}s`} left`;
-    st.lastT = now; st.lastBytes = st.sent;
-    rollTotalSpeed();
-  }
-}
-
-function rollTotalSpeed() {
-  let bps = 0;
-  for (const st of S.sending.values()) {
-    if (st.done) continue;
-    const dt = (performance.now() - st.lastT) / 1000 || 1;
-    bps += Math.max(0, (st.sent - st.lastBytes) / dt);
-  }
-  $('#totalSpeed').textContent = bps > 0 ? `${human(bps)}/s total` : '';
-}
-
-function markXferDone(st) {
-  const el = document.getElementById(`x-${st.id}`);
-  if (!el) return;
-  el.classList.add('done');
-  el.querySelector('.bar > i').style.width = '100%';
-  el.querySelector('.xfer-state').textContent = '✓ sent';
-  const secs = (performance.now() - st.started) / 1000;
-  el.querySelector('.speed').textContent = `${(st.file.size / 1048576 / Math.max(secs, 0.001)).toFixed(1)} MB/s avg`;
-  toast(`${st.file.name} bhej diya ✅`);
-}
-
-function failXfer(st, msg) {
-  const el = document.getElementById(`x-${st.id}`);
-  if (el) {
-    el.classList.add('err');
-    el.querySelector('.xfer-state').textContent = '✕ failed';
-    el.querySelector('.speed').textContent = msg;
-  }
-  toast(`Fail: ${st.file.name}`, 'bad');
-}
-
 /* ------------------------------------------------------- receive pipeline */
 function attachFileChannel(P, ch) {
-  // channel label is `f-<id>`, so every chunk is tied to exactly one file
   const id = (ch.label || '').replace(/^f-/, '');
   let rec = S.incoming.get(id);
-  if (!rec) {
-    rec = { name: 'file', size: 0, type: '', chunks: [], received: 0, channelClosed: false };
-    S.incoming.set(id, rec);
-  }
-  rec.ch = ch;
-
-  ch.binaryType = 'arraybuffer';
+  if (!rec) { rec = { name: 'file', size: 0, type: '', chunks: [], received: 0, channelClosed: false, P }; S.incoming.set(id, rec); }
+  rec.ch = ch; ch.binaryType = 'arraybuffer';
+  rec.lastT = performance.now(); rec.lastB = 0;
   ch.onmessage = (ev) => {
     if (typeof ev.data === 'string') return;
-    const buf = ev.data;
-    rec.chunks.push(buf);
-    rec.received += buf.byteLength;
-    rec.lastT ??= performance.now();
-    rec.lastBytes ??= 0;
+    rec.chunks.push(ev.data); rec.received += ev.data.byteLength;
     const now = performance.now();
-    if (now - rec.lastT > 350) {
-      const rowEl = document.getElementById(`r-${id}`);
-      if (rowEl && rec.size) {
-        const pct = Math.min(100, (rec.received / rec.size) * 100);
-        rowEl.querySelector('.bar > i').style.width = `${pct.toFixed(1)}%`;
-        rowEl.querySelector('.xfer-state').textContent = `${pct.toFixed(0)}%`;
-        const bps = ((rec.received - rec.lastBytes) / (now - rec.lastT)) * 1000;
-        rowEl.querySelector('.speed').textContent = `${human(rec.received)} / ${human(rec.size)} · ${human(bps)}/s`;
-      }
-      rec.lastT = now; rec.lastBytes = rec.received;
+    if (now - rec.lastT > 300 && rec.msg && rec.size) {
+      const bps = ((rec.received - rec.lastB) / (now - rec.lastT)) * 1000;
+      rec.msg.pct = Math.min(100, (rec.received / rec.size) * 100); rec.msg.speed = `${human(bps)}/s`;
+      renderBody(rec.msg); rec.lastT = now; rec.lastB = rec.received;
     }
   };
-  ch.onclose = () => {
-    rec.channelClosed = true;
-    maybeFinalize(id);
-  };
+  ch.onclose = () => { rec.channelClosed = true; maybeFinalize(id); };
 }
-
-/* blob banao jab (a) channel band ho chuka ho aur (b) meta aa chuka ho */
 function maybeFinalize(id) {
   const rec = S.incoming.get(id);
-  if (!rec || rec.finalized) return;
-  if (!rec.channelClosed || !rec.size) return;
-  finishIncoming(id);
-}
-
-function addIncomingRow(id, name, size, type) {
-  $('#recvCard').hidden = false;
-  let el = document.getElementById(`r-${id}`);
-  if (!el) {
-    el = document.createElement('div');
-    el.className = 'xfer';
-    el.id = `r-${id}`;
-    el.innerHTML = `
-      <div class="xfer-top">
-        <span class="xfer-ico">${iconFor(type, name)}</span>
-        <span class="xfer-name"></span>
-        <span class="xfer-state">receiving…</span>
-      </div>
-      <div class="bar"><i></i></div>
-      <div class="xfer-meta"><span class="speed">waiting for data…</span><span class="size"></span></div>`;
-    el.querySelector('.xfer-name').textContent = name;
-    el.querySelector('.size').textContent = human(size);
-    $('#xfers').prepend(el);
-  }
-}
-
-function finishIncoming(id) {
-  const rec = S.incoming.get(id);
-  if (!rec || rec.finalized) return;
+  if (!rec || rec.finalized || !rec.channelClosed || !rec.size || !rec.msg) return;
   rec.finalized = true;
   const blob = new Blob(rec.chunks, { type: rec.type || 'application/octet-stream' });
-  const url = URL.createObjectURL(blob);
-  S.recvBlobs.push({ name: rec.name, url, size: blob.size });
+  rec.chunks = [];
+  const m = rec.msg; m.file.url = URL.createObjectURL(blob); m.file.size = blob.size; m.state = 'done'; m.speed = ''; m.stick = nearBottom();
   S.stats.recvBytes += blob.size;
-
-  const rowEl = document.getElementById(`r-${id}`);
-  if (rowEl) {
-    rowEl.classList.add('done');
-    rowEl.querySelector('.bar > i').style.width = '100%';
-    rowEl.querySelector('.xfer-state').textContent = '✓ received';
-    rowEl.querySelector('.speed').textContent = human(blob.size);
-  }
-
-  const el = document.createElement('div');
-  el.className = 'ritem';
-  el.innerHTML = `<span>${iconFor(rec.type, rec.name)}</span><span class="nm"></span>
-    <a class="btn" download>⬇ Save</a>`;
-  el.querySelector('.nm').textContent = rec.name;
-  const a = el.querySelector('a');
-  a.href = url;
-  a.download = rec.name;
-  $('#recv').prepend(el);
-  $('#recvCount').textContent = `${S.recvBlobs.length} file${S.recvBlobs.length > 1 ? 's' : ''} · ${human(S.stats.recvBytes)}`;
-  toast(`${rec.name} aa gaya — Save dabao`);
+  renderBody(m); if (m.stick) setTimeout(() => scrollDown(false), 60);
+  ctrlSend(rec.P, { t: 'ack', id }); beep();
 }
 
-/* ------------------------------------------------------------- dropzone */
-const dz = $('#dropzone');
-const picker = $('#picker');
-dz.addEventListener('click', () => picker.click());
-dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); picker.click(); } });
-picker.addEventListener('change', () => { handleFiles([...picker.files]); picker.value = ''; });
-['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
-['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('over'); }));
-dz.addEventListener('drop', (e) => { if (e.dataTransfer?.files?.length) handleFiles([...e.dataTransfer.files]); });
-window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('drop', (e) => {
-  if (e.target.closest('#dropzone')) return;
-  e.preventDefault();
-  if (e.dataTransfer?.files?.length && S.code) handleFiles([...e.dataTransfer.files]);
-});
-
-function handleFiles(files) {
-  if (!files.length) return;
-  if (!S.connected) {
-    toast('Pehle peer connect hone do — code share karo', 'bad');
-    return;
-  }
-  pendingFiles.push(...files);
-  flushQueue();
-}
-
-/* expose a little debug handle */
-window.__beam = S;
+window.__rs = S;

@@ -2,119 +2,118 @@
 <html lang="hi">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>beamshare — 3-digit code, direct device-to-device transfer</title>
-<meta name="description" content="Room banao, 3-digit code share karo — files seedha device se device jaati hain, cloud ke bina. LAN pe disk speed." />
-<meta name="theme-color" content="#070b0f" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" />
+<title>Rahul Share</title>
+<meta name="description" content="Rahul Share: 3-digit code se room banao, chat karo aur files seedha device se device bhejo." />
+<meta name="theme-color" content="#008069" />
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon.svg" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-<div class="aurora a"></div><div class="aurora b"></div>
+<div class="app" id="app">
 
-<main class="wrap">
-  <header class="top">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 3 4 14h6l-1 7 9-11h-6l1-7z"/>
-        </svg>
-      </span>
-      <span class="brandtext">beam<b>share</b></span>
+<!-- ============ LOBBY ============ -->
+<section id="lobby" class="lobby">
+  <div class="lobbytop"><div class="lobbylogo"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z" fill="#fff"/></svg></div><h1>Rahul Share</h1></div>
+  <div class="lobbycard">
+    <button class="avatar xl" id="lobbyAvatar" aria-label="Profile"></button>
+    <input id="lobbyName" class="nameinput" maxlength="20" placeholder="Tera naam" autocomplete="off" />
+    <p class="muted">Sign up nahi chahiye. Naam rakho, room banao ya code daalo.</p>
+    <button class="btn primary" id="createBtn">Naya room banao</button>
+    <div class="or"><span>ya code se join karo</span></div>
+    <div class="joinrow">
+      <div class="codeinputs" id="codeinputs">
+        <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 1" />
+        <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 2" />
+        <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 3" />
+      </div>
+      <button class="btn" id="joinBtn" disabled>Join</button>
     </div>
-    <div class="netpill" id="netpill"><i></i><span>signalling</span></div>
+    <p class="tiny muted">Chat aur files seedha device se device jaate hain. Code sirf 3 digit ka hai, isliye secret cheezein mat bhejo.</p>
+  </div>
+</section>
+
+<!-- ============ CHAT ============ -->
+<section id="room" class="chat" hidden>
+  <header class="chathead" id="chathead">
+    <button class="icon" id="backBtn" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+    <button class="avatar" id="roomAvatar" aria-label="Room info">#</button>
+    <button class="headtext" id="headText"><b id="roomTitle">Room 000</b><span id="roomSub">waiting…</span></button>
+    <button class="icon" id="searchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button>
+    <button class="icon" id="menuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" class="fill"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
   </header>
+  <div class="searchbar" id="searchbar" hidden>
+    <button class="icon dark" id="searchClose" aria-label="Close search"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+    <input id="searchInput" placeholder="Search messages" autocomplete="off" />
+    <span class="tiny" id="searchCount"></span>
+  </div>
+  <div class="menu" id="menu" hidden>
+    <button data-act="info">Room info</button>
+    <button data-act="copy">Invite link copy</button>
+    <button data-act="profile">Profile</button>
+    <button data-act="settings">Settings</button>
+    <button data-act="clear">Chat clear</button>
+    <button data-act="leave">Room chhodo</button>
+  </div>
 
-  <!-- ============================ LOBBY ============================ -->
-  <section id="lobby" class="lobby">
-    <div class="card hero">
-      <p class="eyebrow">peer-to-peer · koi upload nahi · koi cloud nahi</p>
-      <h1>3-digit code. Bas.<br /><span class="grad">File seedha device se device.</span></h1>
-      <p class="muted">Dono devices ek hi Wi-Fi pe hon to speed aapke router ki limit tak — usually <b>40–100 MB/s</b>. File kahin store nahi hoti.</p>
+  <div class="banner" id="banner" hidden></div>
+  <main class="msgs" id="msgs" aria-live="polite"></main>
 
-      <div class="cta">
-        <button class="btn primary xl" id="createBtn">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-          Room banao
-        </button>
-      </div>
+  <div class="attachsheet" id="attachSheet" hidden>
+    <button data-pick="doc"><i style="background:#7f66ff"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z M14 3v5h5"/></svg></i>Document</button>
+    <button data-pick="media"><i style="background:#c861f9"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg></i>Photo / Video</button>
+    <button data-pick="camera"><i style="background:#ff2e74"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></i>Camera</button>
+    <button data-pick="audio"><i style="background:#ff8a1f"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/></svg></i>Audio</button>
+    <button data-pick="gif"><i style="background:#00a884"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M10 10.5H8.5a1.5 1.5 0 000 3H10v-1.2M12.5 10v4M15 14v-4h2"/></svg></i>GIF</button>
+    <button data-pick="any"><i style="background:#2f7de1"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></i>Koi bhi file</button>
+  </div>
+  <div class="emojipanel" id="emojiPanel" hidden></div>
 
-      <div class="divider"><span>ya code se join karo</span></div>
-
-      <div class="joinrow">
-        <div class="codeinputs" id="codeinputs">
-          <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 1" />
-          <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 2" />
-          <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 3" />
-        </div>
-        <button class="btn primary" id="joinBtn" disabled>Join →</button>
-      </div>
-      <p class="hint" id="lobbyHint">Doosre device pe beamshare kholo, wahi 3 digit daalo.</p>
+  <footer class="composer" id="composer">
+    <div class="inputpill">
+      <button class="icon dark" id="emojiBtn" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r=".6" class="f"/><circle cx="15" cy="10" r=".6" class="f"/><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"/></svg></button>
+      <textarea id="msgInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
+      <button class="icon dark" id="attachBtn" aria-label="Attach"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
+      <button class="icon dark" id="camBtn" aria-label="Camera"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     </div>
-
-    <div class="grid3">
-      <div class="mini card"><span class="mi">⚡</span><b>Direct</b><p>WebRTC DataChannel — bytes sirf do devices ke beech.</p></div>
-      <div class="mini card"><span class="mi">🔒</span><b>Private</b><p>DTLS encrypted by default. Server sirf handshake karata hai.</p></div>
-      <div class="mini card"><span class="mi">♾️</span><b>No size limit</b><p>Cloud quota nahi. Jitni badi file, utni hi speed.</p></div>
-    </div>
-  </section>
-
-  <!-- ============================= ROOM ============================= -->
-  <section id="room" hidden>
-    <div class="card roomcard">
-      <div class="roomhead">
-        <div>
-          <p class="eyebrow">room code</p>
-          <div class="bigcode" id="bigcode" title="Tap to copy">000</div>
-        </div>
-        <div class="statechip" id="statechip"><i></i><span>waiting…</span></div>
-      </div>
-
-      <div class="peerbar" id="peerbar">
-        <div class="peer me"><span class="dot"></span>You</div>
-        <div class="wire" id="wire"><i></i></div>
-        <div class="peer them"><span class="dot"></span><span id="peername">Peer</span></div>
-      </div>
-      <p class="hint center" id="roomHint">Doosre device pe ye code daalo — connect hote hi transfer shuru kar sakte ho.</p>
-
-      <div class="dz small" id="dropzone" tabindex="0" role="button" aria-label="Files choose karo">
-        <span class="dzico">⬆️</span>
-        <b>Files drop karo</b>
-        <span class="muted small" id="dzsub">ya click karke choose karo · multiple allowed</span>
-      </div>
-      <input id="picker" type="file" multiple hidden />
-
-      <div class="qbtns">
-        <button class="btn" id="copyCode">🔗 Code copy</button>
-        <button class="btn" id="leaveBtn">✕ Leave room</button>
-      </div>
-    </div>
-
-    <div class="card" id="xfersCard" hidden>
-      <div class="row between"><h2>Transfers</h2><span class="muted small" id="totalSpeed"></span></div>
-      <div id="xfers" class="xfers"></div>
-    </div>
-
-    <div class="card" id="recvCard" hidden>
-      <div class="row between"><h2>Received</h2><span class="muted small" id="recvCount"></span></div>
-      <div id="recv" class="recv"></div>
-    </div>
-
-    <div class="card tipsmini">
-      <b>Speed tip</b>
-      <p class="muted small">Dono device same Wi-Fi / same router pe rakho. Mobile hotspot bhi chalega — 2.4 GHz se 5 GHz zyada tez. Agar "connecting" pe atka hai to firewall ya browser (Safari purana) rok sakta hai; Chrome/Edge best hai.</p>
-    </div>
-  </section>
-
-  <footer class="foot">
-    <span>beamshare · <span id="roleTag">p2p file transfer</span></span>
-    <span id="verpill">v1</span>
+    <button class="sendfab" id="sendBtn" aria-label="Send"><svg viewBox="0 0 24 24" class="fill mic"><path d="M12 15a3.2 3.2 0 003.2-3.2V6.2a3.2 3.2 0 10-6.4 0v5.6A3.2 3.2 0 0012 15zm5.2-3.2a5.2 5.2 0 01-10.4 0H5a7 7 0 006 6.9V21h2v-2.3a7 7 0 006-6.9z"/></svg><svg viewBox="0 0 24 24" class="fill snd"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
+    <div class="recbar" id="recbar" hidden><i></i><span id="recTime">0:00</span><span class="muted">Recording… chhodo to send</span><button id="recCancel" class="linkbtn">Cancel</button></div>
   </footer>
-</main>
+</section>
 
+<!-- ============ SHEETS ============ -->
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheetInfo" hidden>
+  <div class="sheethead"><button class="icon dark" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><b>Room info</b></div>
+  <div class="infotop"><div class="avatar xl" id="infoAvatar">#</div><h2 id="infoCode">Room 000</h2><p class="muted" id="infoRoute">-</p></div>
+  <div class="sheetsec"><b>Room code</b><div class="codebig" id="infoBig">000</div><button class="btn" id="infoCopy">Invite link copy karo</button></div>
+  <div class="sheetsec"><b id="infoCount">Devices</b><div id="infoList"></div></div>
+</aside>
+<aside class="sheet" id="sheetProfile" hidden>
+  <div class="sheethead"><button class="icon dark" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><b>Profile</b></div>
+  <div class="infotop"><button class="avatar xl" id="profAvatar"></button><p class="muted tiny">Avatar pe tap karke rang badlo</p></div>
+  <label class="field"><span>Naam</span><input id="profName" maxlength="20" /></label>
+  <label class="field"><span>About</span><input id="profAbout" maxlength="60" /></label>
+</aside>
+<aside class="sheet" id="sheetSettings" hidden>
+  <div class="sheethead"><button class="icon dark" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><b>Settings</b></div>
+  <label class="row"><span>Dark theme</span><input type="checkbox" id="setDark" /></label>
+  <label class="row"><span>Message sound</span><input type="checkbox" id="setSound" /></label>
+  <label class="row"><span>Enter dabane pe send (computer)</span><input type="checkbox" id="setEnter" /></label>
+  <label class="row"><span>Images auto preview</span><input type="checkbox" id="setPrev" /></label>
+  <p class="tiny muted pad">Rahul Share ek hi device pe chat save nahi karta. Page band hone par chat chali jaati hai. Files seedha devices ke beech jaati hain.</p>
+</aside>
+
+<input id="fDoc" type="file" multiple hidden />
+<input id="fMedia" type="file" accept="image/*,video/*" multiple hidden />
+<input id="fCam" type="file" accept="image/*,video/*" capture="environment" hidden />
+<input id="fAudio" type="file" accept="audio/*" multiple hidden />
+<input id="fGif" type="file" accept="image/gif,image/webp" multiple hidden />
 <div class="toasts" id="toasts" aria-live="polite"></div>
-
+<div class="viewer" id="viewer" hidden><button class="icon" id="viewerClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button><div id="viewerBody"></div></div>
+</div>
 <script src="/app.js" type="module"></script>
 </body>
 </html>

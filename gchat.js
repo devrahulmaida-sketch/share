@@ -1,0 +1,384 @@
+// Rahul Share - Google mode: WhatsApp-style 1:1 chat, end-to-end encrypted, via Firebase.
+// Normal room mode (app.js) is untouched; this module owns only #gapp.
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limit, getDocs, addDoc, onSnapshot, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDbuRyiHk7F89GZ0y4J6LpEL3-9ujCeSlI",
+  authDomain: "rahul-share.firebaseapp.com",
+  projectId: "rahul-share",
+  storageBucket: "rahul-share.firebasestorage.app",
+  messagingSenderId: "98246876722",
+  appId: "1:98246876722:web:c07f4b4282d246ccbfe62b"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const provider = new GoogleAuthProvider();
+provider.addScope("https://www.googleapis.com/auth/contacts.readonly");
+
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+
+/* ---------- per-device ECDH keys in IndexedDB ---------- */
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("gchat-keys", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("keys");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function loadOrCreateKeys() {
+  const dbi = await idb();
+  const tx = dbi.transaction("keys", "readwrite");
+  const store = tx.objectStore("keys");
+  const existing = await new Promise(res => { const g = store.get("ecdh"); g.onsuccess = () => res(g.result); g.onerror = () => res(null); });
+  if (existing) return crypto.subtle.importKey("jwk", existing.privateKey, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveKey"]).then(priv => ({ priv, jwkPub: existing.publicKey }));
+  const kp = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const jwkPriv = await crypto.subtle.exportKey("jwk", kp.privateKey);
+  const jwkPub = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  store.put({ privateKey: jwkPriv, publicKey: jwkPub }, "ecdh");
+  return { priv: kp.privateKey, jwkPub };
+}
+const dmKeyCache = {};
+async function dmKey(myPriv, peerPubJwk, a, b) {
+  const id = [a, b].sort().join("_");
+  if (dmKeyCache[id]) return dmKeyCache[id];
+  const pub = await crypto.subtle.importKey("jwk", peerPubJwk, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const key = await crypto.subtle.deriveKey({ name: "ECDH", public: pub }, myPriv, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  dmKeyCache[id] = key;
+  return key;
+}
+async function encMsg(key, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+async function decMsg(key, iv, ct) {
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(unb64(iv)) }, key, unb64(ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { return null; }
+}
+
+/* ---------- state ---------- */
+const S = {
+  user: null, priv: null, myPub: null, accessToken: null,
+  screen: "home", chats: [], peers: {}, contacts: null,
+  openChat: null, unsubChats: null, unsubMsgs: null, msgs: []
+};
+const chatIdFor = (a, b) => [a, b].sort().join("_");
+
+function toast(msg) {
+  let t = $("#gtoast");
+  if (!t) { t = document.createElement("div"); t.id = "gtoast"; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2600);
+}
+
+/* ---------- views ---------- */
+function root() { return $("#gapp"); }
+function avatarHtml(p, size) {
+  size = size || 40;
+  if (p && p.photoURL) return `<img class="gav" style="width:${size}px;height:${size}px" src="${esc(p.photoURL)}" alt="" referrerpolicy="no-referrer" />`;
+  const name = (p && (p.name || p.email)) || "?";
+  const hues = [0, 25, 90, 140, 200, 260, 320];
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const hue = hues[h % hues.length];
+  return `<span class="gav gav-letter" style="width:${size}px;height:${size}px;font-size:${Math.round(size * .42)}px;background:hsl(${hue} 45% 42%)">${esc(name.trim()[0].toUpperCase())}</span>`;
+}
+function fmtTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const hh = d.getHours() % 12 || 12, mm = String(d.getMinutes()).padStart(2, "0");
+  const ap = d.getHours() < 12 ? "AM" : "PM";
+  if (sameDay) return `${hh}:${mm} ${ap}`;
+  const yest = new Date(now - 864e5);
+  if (d.toDateString() === yest.toDateString()) return "Yesterday";
+  return `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(2)}`;
+}
+function readTs(cid) { return +(localStorage.getItem("gchat_read_" + cid) || 0); }
+function markRead(cid) { localStorage.setItem("gchat_read_" + cid, String(Date.now())); }
+
+async function peerOf(uid) {
+  if (S.peers[uid]) return S.peers[uid];
+  const snap = await getDoc(doc(db, "users", uid));
+  S.peers[uid] = snap.exists() ? snap.data() : { name: "Unknown", email: "" };
+  return S.peers[uid];
+}
+async function previewOf(chat) {
+  const peerUid = chat.members.find(u => u !== S.user.uid);
+  const peer = await peerOf(peerUid);
+  let preview = "";
+  if (chat.lastCt && peer.pubKey) {
+    const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
+    const m = await decMsg(key, chat.lastIv, chat.lastCt);
+    if (m) preview = (m.kind === "image" ? "📷 Photo" : m.text) || "";
+  }
+  return { peer, preview };
+}
+
+async function renderHome() {
+  S.screen = "home";
+  const rows = [];
+  for (const c of S.chats) {
+    const cid = chatIdFor(c.members[0], c.members[1]);
+    const { peer, preview } = await previewOf(c);
+    const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
+    const unread = lastMs > readTs(cid) && c.lastFrom !== S.user.uid;
+    rows.push({ c, cid, peer, preview, lastMs, unread });
+  }
+  rows.sort((a, b) => b.lastMs - a.lastMs);
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><b class="gtitle">Rahul Share</b>
+      <button class="gicon" id="gSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button>
+      <button class="gicon" id="gMenuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" class="fill"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
+    </header>
+    <div class="gmenupop" id="gMenu" hidden>
+      <button id="gProfileBtn">Profile</button>
+      <button id="gSignOut">Sign out</button>
+    </div>
+    <div class="gsearch" id="gSearchBar" hidden><input id="gSearchInput" placeholder="Search…" autocomplete="off" /></div>
+    <div class="gchatlist" id="gChatList">
+      ${rows.length ? rows.map(r => `
+        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
+          ${avatarHtml(r.peer, 48)}
+          <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span></span>
+          <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? "✓ " : ""}${esc(r.preview || "Tap to chat")}</span>${r.unread ? '<span class="gunread">●</span>' : ""}</span></span>
+        </button>`).join("") :
+        `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
+    </div>
+    <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
+  </div>`;
+  $("#gFab").onclick = () => renderContacts();
+  $("#gSignOut").onclick = async () => { await signOut(auth); };
+  $("#gMenuBtn").onclick = () => $("#gMenu").hidden = !$("#gMenu").hidden;
+  $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; toast(`${S.user.displayName} · ${S.user.email}`); };
+  $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
+  $("#gSearchInput").oninput = e => {
+    const q = e.target.value.toLowerCase();
+    document.querySelectorAll(".gchatrow").forEach(r => r.style.display = r.textContent.toLowerCase().includes(q) ? "" : "none");
+  };
+  document.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
+}
+
+async function loadContacts() {
+  if (S.contacts) return S.contacts;
+  let list = [];
+  if (S.accessToken) {
+    try {
+      const r = await fetch("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,photos&pageSize=1000", { headers: { Authorization: "Bearer " + S.accessToken } });
+      if (r.ok) {
+        const j = await r.json();
+        list = (j.connections || []).map(c => ({
+          name: (c.names && c.names[0] && c.names[0].displayName) || "",
+          email: (c.emailAddresses && c.emailAddresses[0] && c.emailAddresses[0].value || "").toLowerCase(),
+          photo: (c.photos && c.photos[0] && c.photos[0].url) || ""
+        })).filter(c => c.email);
+      }
+    } catch (e) { /* fall through */ }
+  }
+  S.contacts = list;
+  return list;
+}
+
+async function renderContacts() {
+  S.screen = "contacts";
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span class="gheadtext"><b>New chat</b><small id="gContactCount">loading contacts…</small></span></header>
+    <div class="gmanual"><input id="gManualEmail" type="email" placeholder="Gmail address se add karo" autocomplete="off" /><button class="gbtn" id="gManualAdd">Add</button></div>
+    <div class="gchatlist" id="gContactList"><div class="gempty"><p>Contacts aa rahe hain…</p></div></div>
+  </div>`;
+  $("#gBack").onclick = () => renderHome();
+  $("#gManualAdd").onclick = async () => {
+    const email = $("#gManualEmail").value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Sahi Gmail address daalo");
+    const q1 = query(collection(db, "users"), where("email", "==", email), limit(1));
+    const snap = await getDocs(q1);
+    if (snap.empty) return toast("Ye Gmail abhi Rahul Share pe nahi hai");
+    openChat(snap.docs[0].id);
+  };
+  const [contacts, usersSnap] = await Promise.all([loadContacts(), getDocs(collection(db, "users"))]);
+  const byEmail = {};
+  usersSnap.forEach(d => { const u = d.data(); if (u.email) byEmail[u.email.toLowerCase()] = { uid: d.id, ...u }; });
+  const onApp = [], offApp = [];
+  for (const c of contacts) {
+    if (c.email === S.user.email.toLowerCase()) continue;
+    (byEmail[c.email] ? onApp : offApp).push({ ...c, onUid: byEmail[c.email] && byEmail[c.email].uid });
+  }
+  // registered users not in contacts (e.g. already chatting)
+  const contactEmails = new Set(contacts.map(c => c.email));
+  const extraUsers = Object.entries(byEmail).filter(([e, u]) => u.uid !== S.user.uid && !contactEmails.has(e)).map(([e, u]) => ({ name: u.name, email: e, photo: u.photoURL || "", onUid: u.uid }));
+  $("#gContactCount").textContent = `${onApp.length + extraUsers.length} on Rahul Share · ${contacts.length} contacts`;
+  const row = (c, on) => `
+    <button class="gchatrow" ${on ? `data-uid="${c.onUid}"` : "data-off=1"}>
+      ${avatarHtml({ photoURL: c.photo, name: c.name || c.email }, 44)}
+      <span class="grow-main"><span class="grow-top"><b>${esc(c.name || c.email)}</b></span>
+      <span class="grow-sub"><span class="gprev">${esc(c.email)}</span></span></span>
+      ${on ? "" : '<span class="ginvite">not on app</span>'}
+    </button>`;
+  $("#gContactList").innerHTML =
+    (onApp.length + extraUsers.length ? `<div class="gsechead">Rahul Share pe hain</div>${onApp.map(c => row(c, true)).join("")}${extraUsers.map(c => row(c, true)).join("")}` : "") +
+    (offApp.length ? `<div class="gsechead">Abhi app pe nahi</div>${offApp.map(c => row(c, false)).join("")}` : "") +
+    (!contacts.length ? `<div class="gempty"><p class="muted">Google contacts nahi mil sake. Upar Gmail address se add karo.</p></div>` : "");
+  document.querySelectorAll("#gContactList .gchatrow").forEach(r => r.onclick = () => {
+    if (r.dataset.off) { toast("Ye abhi Rahul Share pe nahi hai. Unhe bolo app kholne ko!"); return; }
+    openChat(r.dataset.uid);
+  });
+}
+
+async function openChat(peerUid) {
+  const peer = await peerOf(peerUid);
+  const cid = chatIdFor(S.user.uid, peerUid);
+  S.openChat = { cid, peerUid, peer };
+  markRead(cid);
+  renderChat();
+  const cref = doc(db, "chats", cid);
+  const csnap = await getDoc(cref);
+  if (!csnap.exists()) {
+    await setDoc(cref, { members: [S.user.uid, peerUid].sort(), createdAt: serverTimestamp(), lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
+  }
+  if (S.unsubMsgs) S.unsubMsgs();
+  const mq = query(collection(db, "chats", cid, "msgs"), orderBy("ts", "asc"), limit(200));
+  S.unsubMsgs = onSnapshot(mq, async snap => {
+    const key = S.openChat.peer.pubKey ? await dmKey(S.priv, S.openChat.peer.pubKey, S.user.uid, peerUid) : null;
+    const out = [];
+    for (const d of snap.docs) {
+      const m = d.data();
+      const dec = key ? await decMsg(key, m.iv, m.ct) : null;
+      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec });
+    }
+    S.msgs = out;
+    renderBubbles();
+    markRead(cid);
+  });
+}
+
+function renderChat() {
+  S.screen = "chat";
+  const p = S.openChat.peer;
+  root().innerHTML = `
+  <div class="gpage gchatpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      ${avatarHtml(p, 38)}
+      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small>${esc(p.email || "")}</small></span></header>
+    <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
+    <main class="gmsgs" id="gMsgs"></main>
+    <footer class="gcomposer">
+      <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
+      <textarea id="gInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
+      <button class="gsend" id="gSend" aria-label="Send"><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
+    </footer>
+    <input id="gPhoto" type="file" accept="image/*" hidden />
+  </div>`;
+  $("#gBack").onclick = () => { if (S.unsubMsgs) S.unsubMsgs(); S.openChat = null; renderHome(); };
+  $("#gSend").onclick = sendText;
+  $("#gInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); } });
+  $("#gAttach").onclick = () => $("#gPhoto").click();
+  $("#gPhoto").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
+  renderBubbles();
+}
+
+function renderBubbles() {
+  const el = $("#gMsgs");
+  if (!el || !S.openChat) return;
+  el.innerHTML = S.msgs.map(x => `
+    <div class="gbubble ${x.from === S.user.uid ? "me" : "them"}">
+      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
+      <span class="gmeta">${fmtTime(x.ts)}${x.from === S.user.uid ? " ✓" : ""}</span>
+    </div>`).join("");
+  el.scrollTop = el.scrollHeight;
+}
+
+async function sendText() {
+  const inp = $("#gInput");
+  const text = inp.value.trim();
+  if (!text || !S.openChat) return;
+  inp.value = "";
+  await sendPayload({ kind: "text", text });
+}
+
+async function sendImage(file) {
+  if (!S.openChat) return;
+  toast("Photo bhej rahe hain…");
+  const img = await createImageBitmap(file);
+  const max = 1024;
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  const dataUrl = cv.toDataURL("image/jpeg", 0.82);
+  if (dataUrl.length > 700000) return toast("Photo bahut badi hai, chhoti photo bhejo");
+  await sendPayload({ kind: "image", dataUrl });
+}
+
+async function sendPayload(obj) {
+  const { cid, peerUid, peer } = S.openChat;
+  if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
+  const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
+  const { iv, ct } = await encMsg(key, obj);
+  await addDoc(collection(db, "chats", cid, "msgs"), { from: S.user.uid, iv, ct, ts: serverTimestamp() });
+  await updateDoc(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastFrom: S.user.uid, lastIv: iv, lastCt: ct });
+}
+
+/* ---------- auth + boot ---------- */
+async function afterSignIn(result) {
+  if (result) {
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    if (cred && cred.accessToken) { S.accessToken = cred.accessToken; sessionStorage.setItem("gchat_token", cred.accessToken); }
+  }
+  S.user = auth.currentUser;
+  if (!S.user) return;
+  const { priv, jwkPub } = await loadOrCreateKeys();
+  S.priv = priv; S.myPub = jwkPub;
+  await setDoc(doc(db, "users", S.user.uid), {
+    name: S.user.displayName || "", email: (S.user.email || "").toLowerCase(),
+    photoURL: S.user.photoURL || "", pubKey: jwkPub, updatedAt: serverTimestamp()
+  }, { merge: true });
+  showGApp();
+  if (S.unsubChats) S.unsubChats();
+  const cq = query(collection(db, "chats"), where("members", "array-contains", S.user.uid));
+  S.unsubChats = onSnapshot(cq, snap => {
+    S.chats = snap.docs.map(d => d.data());
+    if (S.screen === "home") renderHome();
+  });
+  renderHome();
+}
+
+function showGApp() {
+  $("#lobby").hidden = true;
+  $("#room").hidden = true;
+  root().hidden = false;
+  document.body.classList.add("gmode");
+}
+function hideGApp() {
+  root().hidden = true;
+  document.body.classList.remove("gmode");
+  $("#lobby").hidden = false;
+}
+
+async function googleSignIn() {
+  try {
+    const result = await signInWithPopup(auth, provider);
+    await afterSignIn(result);
+  } catch (e) {
+    if (e && e.code === "auth/unauthorized-domain") toast("Domain authorize nahi hai");
+    else if (e && e.code !== "auth/popup-closed-by-user") toast("Sign-in nahi hua: " + (e.code || e.message));
+  }
+}
+
+onAuthStateChanged(auth, u => {
+  if (u) { S.accessToken = S.accessToken || sessionStorage.getItem("gchat_token"); afterSignIn(null); }
+  else { S.user = null; hideGApp(); }
+});
+
+const btn = $("#googleBtn");
+if (btn) btn.addEventListener("click", googleSignIn);

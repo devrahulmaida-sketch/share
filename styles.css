@@ -84,9 +84,9 @@ audio{width:240px;max-width:100%;height:40px}
 .inputpill .icon{height:46px}
 #msgInput{flex:1;min-width:0;border:0;background:none;resize:none;font:inherit;color:var(--txt);padding:12px 4px;max-height:132px;outline:0;line-height:1.3}
 .sendfab{width:48px;height:48px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;flex:none}
-.sendfab svg{grid-area:1/1;width:22px;height:22px}.sendfab .snd{display:none}.composer.typing .sendfab .snd{display:block}.composer.typing .sendfab .mic{display:none}
+.sendfab svg{grid-area:1/1;width:22px;height:22px;transition:transform .25s cubic-bezier(.3,1.4,.5,1),opacity .18s}.sendfab .snd{opacity:0;transform:scale(.3) rotate(-90deg)}.composer.typing .sendfab .snd,.composer.locked .sendfab .snd{opacity:1;transform:none}.composer.typing .sendfab .mic,.composer.locked .sendfab .mic{opacity:0;transform:scale(.3) rotate(90deg)}
 .composer.typing #camBtn{display:none}
-.sendfab.rec{background:var(--err);transform:scale(1.2)}
+.sendfab{transition:transform .18s,background .2s;position:relative;z-index:4}.sendfab:active{transform:scale(.9)}.sendfab.rec{background:var(--err);transform:scale(1.3);box-shadow:0 0 0 0 rgba(229,57,53,.5);animation:ring 1.3s infinite}@keyframes ring{70%{box-shadow:0 0 0 16px rgba(229,57,53,0)}100%{box-shadow:0 0 0 0 rgba(229,57,53,0)}}
 .recbar{position:absolute;left:6px;right:60px;bottom:calc(env(safe-area-inset-bottom) + 6px);height:48px;border-radius:24px;background:var(--pill);display:flex;align-items:center;gap:10px;padding:0 16px;z-index:3}
 .recbar i{width:10px;height:10px;border-radius:50%;background:var(--err);animation:bl 1s infinite}@keyframes bl{50%{opacity:.2}}
 .recbar .muted{flex:1;font-size:.82rem}
@@ -156,3 +156,86 @@ button.avatar{cursor:pointer}
 .mediamenu{position:fixed;z-index:70;min-width:180px}
 .viewersave{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 24px);left:50%;transform:translateX(-50%);width:auto!important}
 .viewer .icon{z-index:2}
+
+/* v3 */
+.permrow{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;background:var(--bg);border-radius:10px;padding:10px 12px}
+.permrow input{width:20px;height:20px;accent-color:var(--acc);margin-top:3px;flex:none}
+.permrow b{display:block;font-size:.95rem}.permrow small{display:block;color:var(--mut);font-size:.76rem;line-height:1.3}
+.codeinputs{width:100%;display:block}.codeinputs input{width:100%;height:54px;letter-spacing:.35em;font-size:1.5rem}
+.codeinputs input::placeholder{letter-spacing:normal;font-size:1rem}
+.joinrow{flex-direction:column;align-items:stretch}.joinrow .btn{width:100%;flex:none}
+.myrooms{width:100%;max-width:440px;margin-top:16px;background:var(--panel);border-radius:14px;padding:6px 0 4px;box-shadow:0 2px 14px rgba(0,0,0,.12)}
+.myrooms h3{margin:0;padding:12px 18px 6px;font-size:.85rem;color:var(--acc);font-weight:600}
+.roomrow{display:flex;gap:12px;align-items:center;padding:10px 18px;width:100%;text-align:left}.roomrow:active{background:var(--line)}
+.roomrow .rt{flex:1;min-width:0}.roomrow .rn{font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.roomrow small{display:block;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.8rem}
+.roomrow .badge{font-size:.66rem;background:var(--acc);color:#fff;border-radius:8px;padding:2px 7px;flex:none}
+.menu button.danger{color:var(--err)}
+.msg.in{align-items:flex-end;gap:6px}
+.msg.in .av{width:32px;height:32px;font-size:.8rem;flex:none;margin-bottom:1px}
+.in .bubble{max-width:min(76%,480px)}
+.bubble{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.bubble.lp{filter:brightness(.92)}
+.deleted{font-style:italic;color:var(--mut);font-size:.9rem;padding:1px 0}
+.edtag{font-style:italic}
+.editbar{flex:none;display:flex;align-items:center;gap:10px;background:var(--panel);border-top:1px solid var(--line);border-left:4px solid var(--acc);padding:6px 6px 6px 12px}
+.editbar>svg{color:var(--acc);flex:none}.editbar div{flex:1;min-width:0}.editbar b{display:block;font-size:.82rem;color:var(--acc)}
+.editbar span{display:block;color:var(--mut);font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mmwrap{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center}
+.mmsheet{background:var(--panel);width:min(440px,100%);border-radius:18px 18px 0 0;padding:8px 0 calc(env(safe-area-inset-bottom) + 10px);box-shadow:0 -4px 24px rgba(0,0,0,.3)}
+.mmsheet .mmprev{padding:8px 20px 10px;color:var(--mut);font-size:.85rem;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mmsheet button{display:flex;align-items:center;gap:16px;width:100%;padding:14px 22px;text-align:left}.mmsheet button:active{background:var(--line)}
+.mmsheet button.danger{color:var(--err)}.mmsheet svg{width:22px;height:22px;color:var(--mut)}.mmsheet .danger svg{color:var(--err)}
+.camtorch{position:absolute;z-index:3;top:calc(env(safe-area-inset-top) + 14px);right:14px;width:auto;height:44px;border-radius:22px;padding:0 14px 0 10px;gap:6px;display:flex;align-items:center;background:rgba(0,0,0,.45);color:#fff;font-size:.85rem}
+.camtorch svg{width:22px;height:22px}.camtorch.on{background:#ffd60a;color:#000}.camtorch.on svg{fill:#000}
+
+/* v3b: voice recording + voice bubble */
+.composer.recording .inputpill{visibility:hidden}
+.recbar{left:6px;right:62px;animation:recIn .22s cubic-bezier(.2,.9,.3,1.1)}
+@keyframes recIn{from{transform:translateX(40px);opacity:0}}
+.recdot{width:11px;height:11px;border-radius:50%;background:var(--err);flex:none;animation:bl 1s infinite}.recbar #recTime{font-variant-numeric:tabular-nums;min-width:2.6em}
+.recbar i{display:none}.recbar .rtrash{color:var(--err);margin-left:-10px}
+.livewf{flex:1;height:26px;display:flex;align-items:center;gap:2px;min-width:0;overflow:hidden}.livewf b{display:block;width:3px;border-radius:2px;background:var(--mut);height:12%;transition:height .09s;flex:none}
+.slidecancel{color:var(--mut);font-size:.84rem;white-space:nowrap;animation:nudge 1.4s infinite;flex:none}
+@keyframes nudge{50%{margin-left:-8px}}
+.composer.locked .slidecancel{display:none}
+.reclock{position:absolute;right:6px;bottom:calc(env(safe-area-inset-bottom) + 66px);width:46px;height:76px;border-radius:23px;background:var(--panel);box-shadow:0 2px 12px rgba(0,0,0,.3);display:flex;flex-direction:column;align-items:center;justify-content:space-around;padding:8px 0;z-index:3;animation:lockIn .25s cubic-bezier(.2,1.2,.4,1);color:var(--mut)}
+.reclock svg{width:20px;height:20px}.reclock .up{animation:upbob 1s infinite}@keyframes upbob{50%{transform:translateY(-4px)}}@keyframes lockIn{from{transform:translateY(30px) scale(.6);opacity:0}}
+.voice{display:flex;align-items:center;gap:8px;min-width:210px;padding:2px 2px 0}
+.vplay{width:38px;height:38px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;flex:none;transition:transform .15s}.vplay:active{transform:scale(.88)}
+.vplay svg{grid-area:1/1;width:20px;height:20px;fill:currentColor;stroke:none;transition:transform .2s,opacity .15s}.vplay .ps{opacity:0;transform:scale(.4)}.voice.playing .ps{opacity:1;transform:none}.voice.playing .pl{opacity:0;transform:scale(.4)}
+.vwave{flex:1;height:30px;display:flex;align-items:center;gap:2px;cursor:pointer;min-width:0}.vwave i{display:block;flex:1;min-width:2px;max-width:4px;border-radius:2px;background:var(--mut);opacity:.5;transition:background .12s,opacity .12s}.vwave i.on{background:var(--tick);opacity:1}
+.vdur{font-size:.72rem;color:var(--mut);min-width:2.4em;text-align:right;font-variant-numeric:tabular-nums}
+/* reactions */
+.reactbar{position:fixed;z-index:75;background:var(--panel);border-radius:28px;padding:5px 8px;display:flex;gap:2px;box-shadow:0 4px 22px rgba(0,0,0,.35);animation:barIn .22s cubic-bezier(.2,1.3,.4,1);transform-origin:bottom center}
+.reactbar button,.mmreact button{font-size:1.65rem;width:42px;height:42px;display:grid;place-items:center;animation:emo .35s cubic-bezier(.2,1.6,.4,1) both;border-radius:50%;transition:transform .12s}
+.reactbar button:active,.mmreact button:active{transform:scale(1.4)}
+@keyframes barIn{from{transform:scale(.4) translateY(10px);opacity:0}}@keyframes emo{from{transform:scale(0) translateY(14px)}}
+.mmreact{display:flex;justify-content:space-around;padding:6px 10px 10px;border-bottom:1px solid var(--line)}
+.msg.hasreact{margin-bottom:14px}
+.reacts{position:absolute;bottom:-15px;display:flex;gap:2px;background:var(--panel);border-radius:12px;padding:1px 6px;font-size:.85rem;box-shadow:0 1px 3px rgba(0,0,0,.28);line-height:1.5;z-index:1}
+.out .reacts{right:8px}.in .reacts{left:8px}
+.reacts small{font-size:.68rem;color:var(--mut);margin-left:2px}.reacts .pop{animation:rpop .5s cubic-bezier(.2,1.8,.4,1)}
+@keyframes rpop{0%{transform:scale(0)}60%{transform:scale(1.7)}100%{transform:scale(1)}}
+/* general animations */
+.msg.new{animation:msgIn .24s cubic-bezier(.2,1,.3,1.15) both}.msg.out.new{transform-origin:100% 100%}.msg.in.new{transform-origin:0 100%}
+@keyframes msgIn{from{opacity:0;transform:translateY(12px) scale(.88)}}
+.msg.gone{animation:gone .2s forwards}@keyframes gone{to{opacity:0;transform:scale(.8);height:0;margin:0}}
+.sysmsg{animation:fadeUp .3s both}@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}}
+.ticks{transition:color .3s}.ticks.read svg{animation:tickpop .35s cubic-bezier(.2,1.6,.4,1)}@keyframes tickpop{from{transform:scale(.4)}}
+.sheet:not([hidden]){animation:slideR .28s cubic-bezier(.2,.85,.25,1)}@keyframes slideR{from{transform:translateX(100%)}}
+.scrim:not([hidden]){animation:fade .2s}@keyframes fade{from{opacity:0}}
+.menu:not([hidden]){animation:menuIn .16s cubic-bezier(.2,.9,.3,1.2);transform-origin:top right}@keyframes menuIn{from{transform:scale(.7);opacity:0}}
+.attachsheet:not([hidden]){animation:sheetUp .22s cubic-bezier(.2,1,.3,1.15);transform-origin:bottom left}.attachsheet:not([hidden]) button{animation:emo .38s cubic-bezier(.2,1.5,.4,1) both}
+.attachsheet button:nth-child(2){animation-delay:.03s}.attachsheet button:nth-child(3){animation-delay:.06s}.attachsheet button:nth-child(4){animation-delay:.09s}.attachsheet button:nth-child(5){animation-delay:.12s}.attachsheet button:nth-child(6){animation-delay:.15s}
+@keyframes sheetUp{from{transform:translateY(24px) scale(.85);opacity:0}}
+.emojipanel:not([hidden]){animation:sheetUp .2s}
+.mmwrap:not([hidden]){animation:fade .18s}.mmwrap:not([hidden]) .mmsheet{animation:upSheet .26s cubic-bezier(.2,.9,.25,1)}@keyframes upSheet{from{transform:translateY(100%)}}
+.chat:not([hidden]){animation:roomIn .3s cubic-bezier(.2,.85,.25,1)}@keyframes roomIn{from{transform:translateX(40px);opacity:0}}
+.lobbycard{animation:fadeUp .45s both}.myrooms{animation:fadeUp .45s .1s both}.roomrow{transition:background .15s}
+.btn,.icon,.roomrow{transition:transform .12s,background .15s}.btn:active{transform:scale(.97)}
+.editbar:not([hidden]){animation:sheetUp .2s}
+.camtorch{transition:background .2s,color .2s,transform .15s}.camtorch:active{transform:scale(.92)}
+.toast{animation:fadeUp .25s both}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.composer.recording:not(.locked) .livewf{display:none}.slidecancel{flex:1;text-align:center}

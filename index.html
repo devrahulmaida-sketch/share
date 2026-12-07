@@ -21,18 +21,16 @@
     <button class="avatar xl" id="lobbyAvatar" aria-label="Profile"></button>
     <input id="lobbyName" class="nameinput" maxlength="20" placeholder="Tera naam" autocomplete="off" />
     <p class="muted">Sign up nahi chahiye. Naam rakho, room banao ya code daalo.</p>
+    <label class="permrow"><input type="checkbox" id="permChk" checked /><span><b>Permanent room</b><small>Jab tak tu delete na kare, room rahega (8 digit code, chat is phone pe save)</small></span></label>
     <button class="btn primary" id="createBtn">Naya room banao</button>
     <div class="or"><span>ya code se join karo</span></div>
     <div class="joinrow">
-      <div class="codeinputs" id="codeinputs">
-        <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 1" />
-        <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 2" />
-        <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 3" />
-      </div>
+      <div class="codeinputs" id="codeinputs"><input id="codeOne" inputmode="numeric" maxlength="8" placeholder="Room code" autocomplete="off" aria-label="Room code" /></div>
       <button class="btn" id="joinBtn" disabled>Join</button>
     </div>
-    <p class="tiny muted">Chat aur files seedha device se device jaate hain. Code sirf 3 digit ka hai, isliye secret cheezein mat bhejo.</p>
+    <p class="tiny muted">Chat aur files seedha device se device jaate hain. Temporary room ka code 3 digit ka hai, isliye secret cheezein mat bhejo.</p>
   </div>
+  <div class="myrooms" id="myroomsWrap" hidden><h3>Tere rooms</h3><div id="myrooms"></div></div>
 </section>
 
 <!-- ============ CHAT ============ -->
@@ -55,7 +53,9 @@
     <button data-act="profile">Profile</button>
     <button data-act="settings">Settings</button>
     <button data-act="clear">Chat clear</button>
-    <button data-act="leave">Room chhodo</button>
+    <button data-act="leave">Room se bahar</button>
+    <button data-act="forget" id="mForget" hidden>Room list se hatao</button>
+    <button data-act="delroom" id="mDel" class="danger" hidden>Room delete karo</button>
   </div>
 
   <div class="banner" id="banner" hidden></div>
@@ -71,6 +71,7 @@
   </div>
   <div class="emojipanel" id="emojiPanel" hidden></div>
 
+  <div class="editbar" id="editbar" hidden><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><div><b>Message edit</b><span id="editPrev"></span></div><button class="icon dark" id="editCancel" aria-label="Cancel"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
   <footer class="composer" id="composer">
     <div class="inputpill">
       <button class="icon dark" id="emojiBtn" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r=".6" class="f"/><circle cx="15" cy="10" r=".6" class="f"/><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"/></svg></button>
@@ -79,7 +80,8 @@
       <button class="icon dark" id="camBtn" aria-label="Camera"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     </div>
     <button class="sendfab" id="sendBtn" aria-label="Send"><svg viewBox="0 0 24 24" class="fill mic"><path d="M12 15a3.2 3.2 0 003.2-3.2V6.2a3.2 3.2 0 10-6.4 0v5.6A3.2 3.2 0 0012 15zm5.2-3.2a5.2 5.2 0 01-10.4 0H5a7 7 0 006 6.9V21h2v-2.3a7 7 0 006-6.9z"/></svg><svg viewBox="0 0 24 24" class="fill snd"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
-    <div class="recbar" id="recbar" hidden><i></i><span id="recTime">0:00</span><span class="muted">Recording… chhodo to send</span><button id="recCancel" class="linkbtn">Cancel</button></div>
+    <div class="reclock" id="recLock" hidden><svg viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 016 0v3"/></svg><svg viewBox="0 0 24 24" class="up"><path d="M7 14l5-5 5 5"/></svg></div>
+    <div class="recbar" id="recbar" hidden><button class="icon dark rtrash" id="recTrash" aria-label="Cancel" hidden><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></svg></button><i class="recdot"></i><span id="recTime">0:00</span><div class="livewf" id="liveWf"></div><span class="slidecancel" id="slideCancel">&lsaquo; Slide to cancel</span></div>
   </footer>
 </section>
 
@@ -110,6 +112,7 @@
 <!-- camera -->
 <div class="camera" id="camera" hidden>
   <video id="camVideo" autoplay playsinline muted></video>
+  <button class="icon camtorch" id="camTorch" aria-label="Torch"><svg viewBox="0 0 24 24"><path d="M8 3h8l-1 5H9z M9 8l-1 4h8l-1-4 M12 12v9"/><path d="M10 15h4" /></svg><span>Torch</span></button>
   <div class="camctl">
     <button class="icon" id="camClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
     <button class="shutter" id="camShot" aria-label="Photo kheencho"><i></i></button>
@@ -156,6 +159,8 @@
 <input id="fCam" type="file" accept="image/*,video/*" capture="environment" hidden />
 <input id="fAudio" type="file" accept="audio/*" multiple hidden />
 <input id="fGif" type="file" accept="image/gif,image/webp" multiple hidden />
+<div class="reactbar" id="reactBar" hidden></div>
+<div class="mmwrap" id="mmWrap" hidden><div class="mmsheet" id="mmSheet"></div></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <div class="viewer" id="viewer" hidden><button class="icon" id="viewerClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button><div id="viewerBody"></div><button class="btn primary viewersave" id="viewerSave">Save to gallery</button></div>
 </div>

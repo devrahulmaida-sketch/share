@@ -41,10 +41,11 @@ const PK = 'rahulshare_prefs_v1';
 const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const prefs = Object.assign({
   name: `${mobile ? 'Phone' : 'Computer'} ${10 + Math.floor(Math.random() * 90)}`,
-  color: Math.floor(Math.random() * COLORS.length), about: 'Rahul Share pe hoon', dp: '',
+  color: Math.floor(Math.random() * COLORS.length), about: 'Rahul Share pe hoon', dp: '', did: uid() + uid(),
   dark: matchMedia('(prefers-color-scheme: dark)').matches, sound: true, enterSend: true, preview: true,
 }, (() => { try { return JSON.parse(localStorage.getItem(PK)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PK, JSON.stringify(prefs)); } catch {} };
+savePrefs();
 const applyTheme = () => { document.body.classList.toggle('dark', !!prefs.dark); document.querySelector('meta[name=theme-color]').content = prefs.dark ? '#202c33' : '#008069'; };
 applyTheme();
 function setAvatar(el, name, color, dp) {
@@ -60,26 +61,11 @@ window.visualViewport?.addEventListener('resize', () => { fitVH(); scrollDown(fa
 window.addEventListener('resize', fitVH);
 
 /* ---------------------------------------------------------- code inputs */
-const digits = $$('#codeinputs input');
-const getCode = () => digits.map((d) => d.value).join('');
-digits.forEach((inp, i) => {
-  inp.addEventListener('input', () => {
-    inp.value = inp.value.replace(/\D/g, '').slice(-1);
-    if (inp.value && i < digits.length - 1) digits[i + 1].focus();
-    $('#joinBtn').disabled = getCode().length !== 3;
-  });
-  inp.addEventListener('keydown', (e) => {
-    if (e.key === 'Backspace' && !inp.value && i > 0) digits[i - 1].focus();
-    if (e.key === 'Enter' && getCode().length === 3) joinRoom();
-  });
-  inp.addEventListener('paste', (e) => {
-    const txt = (e.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 3);
-    if (!txt) return;
-    e.preventDefault();
-    [...txt].forEach((d, k) => { if (digits[k]) digits[k].value = d; });
-    $('#joinBtn').disabled = txt.length !== 3;
-  });
-});
+const digits = [$('#codeOne')];
+const getCode = () => digits[0].value;
+const validCode = (c) => c.length === 3 || c.length === 8;
+digits[0].addEventListener('input', () => { digits[0].value = digits[0].value.replace(/\D/g, '').slice(0, 8); $('#joinBtn').disabled = !validCode(getCode()); });
+digits[0].addEventListener('keydown', (e) => { if (e.key === 'Enter' && validCode(getCode())) joinRoom(); });
 
 /* ------------------------------------------------------------- websocket */
 /* Serverless signalling: ntfy.sh public pub/sub replaces the Node websocket server.
@@ -102,6 +88,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function makeSignal() {
   const me = uid() + uid();
   const topic = (c) => `${NTFY}/beamshare-rm-${c}`;
+  let perm = false, hello = null;
   const sig = { readyState: 1, onmessage: null, myId: me };
   let code = null, es = null, hb = null, live = false;
   const known = new Set();
@@ -113,7 +100,7 @@ function makeSignal() {
     queue = queue.then(async () => {
       for (let i = 0; i < 6; i++) {
         try {
-          const r = await fetch(topic(c), { method: 'POST', body });
+          const r = await fetch(topic(c) + (o.t === 'tomb' ? '?tags=tomb' : ''), { method: 'POST', body });
           if (r.ok) return;
           await wait(r.status === 429 ? 2500 + i * 2000 : 800 * (i + 1));
         } catch { await wait(800 * (i + 1)); }
@@ -132,15 +119,16 @@ function makeSignal() {
     };
     return e;
   };
-  const stop = () => { clearInterval(hb); hb = null; if (es) es.close(); es = null; code = null; live = false; known.clear(); alive.clear(); };
+  const stop = () => { clearInterval(hb); clearInterval(hello); hello = null; perm = false; hb = null; if (es) es.close(); es = null; code = null; live = false; known.clear(); alive.clear(); };
   const ensure = (id) => { if (known.has(id)) return false; known.add(id); emit({ t: 'peer', id, initiator: me < id }); return true; };
 
   function onMsg(m) {
     if (m.t === 'here') { alive.add(m.from); return; }
     if (m.t === 'bye') { alive.delete(m.from); if (live && known.delete(m.from)) emit({ t: 'peer-left', id: m.from }); return; }
+    if (m.t === 'tomb') { emit({ t: 'tomb', key: m.key }); return; }
     if (!live) return;                      // still replaying history
-    if (m.t === 'hello') { ensure(m.from); pub(code, { t: 'hi', to: m.from }); }
-    else if (m.t === 'hi' && m.to === me) ensure(m.from);
+    if (m.t === 'hello') { known.delete(m.from); ensure(m.from); pub(code, { t: 'hi', to: m.from }); }
+    else if (m.t === 'hi' && m.to === me) { known.delete(m.from); ensure(m.from); }
     else if (m.t === 'sig' && m.to === me) emit({ t: 'sig', from: m.from, data: m.data });
   }
   const enter = (c) => {
@@ -149,6 +137,30 @@ function makeSignal() {
     pub(c, { t: 'here' });
   };
 
+  async function checkTombs(c) {
+    try {
+      const r = await fetch(`${topic(c)}/json?poll=1&since=12h&tags=tomb`); const txt = await r.text();
+      for (const ln of txt.split('\n')) { try { const d = JSON.parse(ln); const m = JSON.parse(d.message); if (m.t === 'tomb') emit({ t: 'tomb', key: m.key }); } catch {} }
+    } catch {}
+  }
+  const startHello = () => { clearInterval(hello); hello = setInterval(() => { if (code && sig.needHello && sig.needHello()) pub(code, { t: 'hello' }); }, 25000); };
+  async function createPerm() {
+    const c = String(Math.floor(10000000 + Math.random() * 90000000));
+    perm = true; es = open(c, '', onMsg); enter(c); startHello();
+    emit({ t: 'created', code: c, perm: true });
+  }
+  async function joinPerm(c) {
+    if (code) return emit({ t: 'error', msg: 'already in a room' });
+    perm = true; code = c; live = false; alive.clear();
+    es = open(c, '40s', onMsg);
+    await checkTombs(c);
+    await wait(700);
+    live = true;
+    hb = setInterval(() => pub(c, { t: 'here' }), 15000); startHello();
+    emit({ t: 'joined', code: c, perm: true });
+    pub(c, { t: 'here' }); pub(c, { t: 'hello' });
+  }
+  sig.hello = () => { if (code) pub(code, { t: 'hello' }); };
   async function create() {
     for (let i = 0; i < 15; i++) {
       const c = String(Math.floor(100 + Math.random() * 900));
@@ -181,10 +193,11 @@ function makeSignal() {
 
   sig.send = (str) => {
     let m; try { m = JSON.parse(str); } catch { return; }
-    if (m.t === 'create') create();
-    else if (m.t === 'join') join(String(m.code || '').replace(/\D/g, '').slice(0, 3));
+    if (m.t === 'create') (m.perm ? createPerm() : create());
+    else if (m.t === 'join') { const cc = String(m.code || '').replace(/\D/g, '').slice(0, 8); (cc.length === 8 ? joinPerm(cc) : join(cc.slice(0, 3))); }
+    else if (m.t === 'tomb') { if (code) pub(code, { t: 'tomb', key: m.key }); }
     else if (m.t === 'sig') { if (code && m.to) pub(code, { t: 'sig', to: m.to, data: m.data }); }
-    else if (m.t === 'leave') { if (code) { pub(code, { t: 'bye' }); const c = code; stop(); } }
+    else if (m.t === 'leave') { if (code) { pub(code, { t: 'bye' }); stop(); } }
   };
   window.addEventListener('pagehide', () => { if (code) { try { navigator.sendBeacon(topic(code), JSON.stringify({ t: 'bye', from: me })); } catch {} } });
   return sig;
@@ -197,11 +210,15 @@ function connectWS() {
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     switch (m.t) {
-      case 'created': S.role = 'host'; enterRoom(m.code); break;
+      case 'created': S.role = 'host'; if (m.perm) newOwnedRoom(m.code); enterRoom(m.code); break;
       case 'joined': S.role = 'guest'; enterRoom(m.code); break;
-      case 'peer':
+      case 'peer': {
+        const ex = S.peers.get(m.id); if (ex && (ex.ready || Date.now() - (ex.t0 || 0) < 20000)) break;
+        if (ex) dropPeer(m.id);
         Promise.race([S.turnReady, wait(3000)]).then(() => startPeer(m.id, m.initiator));
         break;
+      }
+      case 'tomb': onTomb(m.key); break;
       case 'sig': onSignal(m.from, m.data); break;
       case 'peer-left': dropPeer(m.id, true); break;
       case 'error': toast(m.msg || 'error', 'bad'); resetJoin(); setBusy(false); break;
@@ -216,27 +233,40 @@ setAvatar($('#lobbyAvatar'), prefs.name, prefs.color, prefs.dp);
 $('#lobbyName').value = prefs.name;
 $('#lobbyAvatar').addEventListener('click', () => { prefs.color = (prefs.color + 1) % COLORS.length; savePrefs(); setAvatar($('#lobbyAvatar'), prefs.name, prefs.color, prefs.dp); });
 $('#lobbyName').addEventListener('input', (e) => { prefs.name = e.target.value.trim() || 'Guest'; savePrefs(); setAvatar($('#lobbyAvatar'), prefs.name, prefs.color, prefs.dp); });
-$('#createBtn').addEventListener('click', () => { setBusy(true); S.ws.send(JSON.stringify({ t: 'create' })); });
+$('#createBtn').addEventListener('click', () => { setBusy(true); S.ws.send(JSON.stringify({ t: 'create', perm: $('#permChk').checked })); });
 $('#joinBtn').addEventListener('click', joinRoom);
 function joinRoom() {
   const code = getCode();
-  if (code.length !== 3) return toast('3 digit ka code daalo', 'bad');
+  if (!validCode(code)) return toast('3 digit (temporary) ya 8 digit (permanent) ka code daalo', 'bad');
+  if (code.length === 8 && ROOMS[code]?.dead) return toast('Ye room delete ho chuka hai', 'bad');
   $('#joinBtn').disabled = true; $('#joinBtn').textContent = '…';
   S.ws.send(JSON.stringify({ t: 'join', code }));
 }
-function resetJoin() { digits.forEach((d) => (d.value = '')); $('#joinBtn').disabled = true; $('#joinBtn').textContent = 'Join'; digits[0].focus(); }
+function openSaved(code) { if (S.code) return; S.ws.send(JSON.stringify({ t: 'join', code })); }
+function resetJoin() { digits.forEach((d) => (d.value = '')); $('#joinBtn').disabled = true; $('#joinBtn').textContent = 'Join'; }
 {
   const r = new URLSearchParams(location.search).get('room');
-  if (r && /^\d{3}$/.test(r)) { [...r].forEach((d, i) => (digits[i].value = d)); $('#joinBtn').disabled = false; }
+  if (r && /^(\d{3}|\d{8})$/.test(r)) { digits[0].value = r; $('#joinBtn').disabled = false; }
 }
 
 function enterRoom(code) {
-  S.code = code; setBusy(false); $('#joinBtn').textContent = 'Join';
+  S.code = code; S.perm = code.length === 8; setBusy(false); $('#joinBtn').textContent = 'Join';
   $('#lobby').hidden = true; $('#room').hidden = false;
-  S.room = { name: '', dp: '', v: 0 }; applyRoom();
+  S.room = { name: '', dp: '', v: 0 }; S.people = {}; EDIT.m = null; $('#editbar').hidden = true;
+  if (S.perm) {
+    if (!ROOMS[code]) ROOMS[code] = { code, owner: false, created: Date.now(), hid: [], people: {} };
+    const r = ROOMS[code]; r.last = Date.now(); S.room = { name: r.name || '', dp: r.dp || '', v: r.v || 0, ...(r.ohash ? { ohash: r.ohash } : {}) }; S.people = r.people || {};
+    saveRooms();
+  }
+  S.people[prefs.did] = { name: prefs.name, color: prefs.color, dp: prefs.dp || '' };
+  applyRoom();
   $('#msgs').innerHTML = ''; S.msgs = []; lastDay = ''; lastSender = null;
   if (history.replaceState) history.replaceState({}, '', `/?room=${code}`);
-  sys(S.role === 'host' ? `Tune room ${code} banaya. Doosre devices pe Rahul Share kholo aur ye 3-digit code daalo.` : `Tu room ${code} mein aa gaya.`);
+  const hist = S.perm ? loadHist(code) : [];
+  if (hist.length) rebuild(hist);
+  sys(S.perm ? (hist.length ? 'Permanent room. Purani chat is phone se wapas aa gayi.' : `Permanent room ${code}. Ye room tab tak rahega jab tak banane wala delete na kare. Code doosron ko do.`)
+    : (S.role === 'host' ? `Tune room ${code} banaya (temporary). Doosre devices pe Rahul Share kholo aur ye 3-digit code daalo.` : `Tu room ${code} mein aa gaya.`));
+  $('#mForget').hidden = !(S.perm && !ROOMS[code]?.owner); $('#mDel').hidden = !(S.perm && ROOMS[code]?.owner);
   refreshState();
 }
 
@@ -245,8 +275,91 @@ function leaveRoom() {
   teardownPeers();
   $('#room').hidden = true; $('#lobby').hidden = false;
   history.replaceState({}, '', '/');
-  S.code = null; S.role = null; S.msgs = []; resetJoin();
-  closeSheets(); hideMenus();
+  persistNow(); S.code = null; S.role = null; S.perm = false; S.msgs = []; resetJoin(); renderRooms();
+  closeSheets(); hideMenus(); $('#mmWrap').hidden = true;
+}
+
+
+/* ============================================================ saved (permanent) rooms
+   No server: a permanent room is an 8-digit code. The creating phone keeps a secret owner key
+   (only it can delete the room). Chat history is kept on each device (localStorage + IndexedDB). */
+const RK = 'rahulshare_rooms_v1';
+const ROOMS = (() => { try { return JSON.parse(localStorage.getItem(RK)) || {}; } catch { return {}; } })();
+const saveRooms = () => { try { localStorage.setItem(RK, JSON.stringify(ROOMS)); } catch {} };
+const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((x) => x.toString(16).padStart(2, '0')).join('');
+async function newOwnedRoom(code) {
+  const key = uid() + uid() + uid() + uid();
+  ROOMS[code] = { code, owner: true, key, ohash: await sha(key), created: Date.now(), hid: [], people: {}, name: '', dp: '', v: 1 };
+  saveRooms();
+  S.room = { name: '', dp: '', v: 1, ohash: ROOMS[code].ohash };
+  $('#mDel').hidden = false; $('#mForget').hidden = true;
+}
+function persistRoom() {
+  if (!S.perm || !ROOMS[S.code]) return; const r = ROOMS[S.code];
+  r.name = S.room.name; r.dp = S.room.dp; r.v = S.room.v; if (S.room.ohash) r.ohash = S.room.ohash; r.people = S.people; saveRooms();
+}
+const histKey = (c) => `rahulshare_hist_${c}`;
+const plain = (m) => ({ id: m.id, did: m.did, from: m.from, color: m.color, ts: m.ts, text: m.text, file: m.file ? { name: m.file.name, size: m.file.size, type: m.file.type, wf: m.file.wf, dur: m.file.dur } : undefined, reacts: m.reacts && Object.keys(m.reacts).length ? m.reacts : undefined, del: m.del || undefined, edited: m.edited || undefined, ev: m.ev || undefined });
+let saveT = null;
+function persistSoon() { if (!S.perm || S.loading) return; clearTimeout(saveT); saveT = setTimeout(persistNow, 500); }
+function persistNow() {
+  clearTimeout(saveT); if (!S.perm || !S.code) return;
+  const recs = S.msgs.filter((m) => m.del || m.text != null || (m.file && m.state === 'done')).slice(-500).map(plain);
+  try { localStorage.setItem(histKey(S.code), JSON.stringify(recs)); } catch {}
+  persistRoom();
+}
+function loadHist(code) { try { return JSON.parse(localStorage.getItem(histKey(code))) || []; } catch { return []; } }
+/* IndexedDB for media blobs of permanent rooms */
+const idb = () => new Promise((res, rej) => { const q = indexedDB.open('rahulshare', 1); q.onupgradeneeded = () => q.result.createObjectStore('b'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+async function idbPut(k, blob) { try { if (blob.size > 40e6) return; const db = await idb(); db.transaction('b', 'readwrite').objectStore('b').put(blob, k); } catch {} }
+async function idbGet(k) { try { const db = await idb(); return await new Promise((res) => { const q = db.transaction('b').objectStore('b').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } }
+async function idbDel(k) { try { const db = await idb(); db.transaction('b', 'readwrite').objectStore('b').delete(k); } catch {} }
+const bk = (m) => `${S.code}:${m.id}`;
+function hideId(id) { const r = ROOMS[S.code]; if (r) { (r.hid ||= []).push(id); if (r.hid.length > 800) r.hid.shift(); saveRooms(); } }
+
+function renderRooms() {
+  const list = Object.values(ROOMS).filter((r) => !r.dead).sort((a, b) => (b.last || 0) - (a.last || 0));
+  $('#myroomsWrap').hidden = !list.length;
+  const box = $('#myrooms'); box.innerHTML = '';
+  for (const r of list) {
+    const b = document.createElement('button'); b.className = 'roomrow';
+    b.innerHTML = '<div class="avatar"></div><div class="rt"><span class="rn"></span><small></small></div>' + (r.owner ? '<span class="badge">Owner</span>' : '');
+    const av = b.querySelector('.avatar'); if (r.dp) setAvatar(av, 'R', 1, r.dp); else { av.textContent = '#'; av.style.backgroundColor = '#00a884'; }
+    b.querySelector('.rn').textContent = r.name || `Room ${r.code}`;
+    const h = loadHist(r.code).filter((x) => !x.del && x.text != null).pop();
+    b.querySelector('small').textContent = h ? `${h.from}: ${h.text}` : `Code ${r.code}`;
+    b.onclick = () => openSaved(r.code);
+    box.appendChild(b);
+  }
+}
+async function onTomb(key) {
+  const r = ROOMS[S.code]; if (!r || !key || !r.ohash) return;
+  if ((await sha(key)) !== r.ohash) return;
+  roomGone(true);
+}
+function roomGone(byOwner) {
+  const code = S.code; if (!code) return;
+  for (const m of S.msgs) if (m.file) idbDel(`${code}:${m.id}`);
+  localStorage.removeItem(histKey(code)); delete ROOMS[code]; saveRooms();
+  S.perm = false;
+  toast('Creator ne ye room delete kar diya', 'bad'); sys('Creator ne ye room delete kar diya.');
+  setTimeout(() => { if (S.code === code) leaveRoom(); }, 2500);
+}
+$('#mDel').onclick = null;
+async function deleteRoom() {
+  const r = ROOMS[S.code]; if (!r?.owner) return toast('Sirf banane wala phone delete kar sakta hai', 'bad');
+  if (!confirm('Ye room sabke liye delete ho jayega (sab devices se). Pakka?')) return;
+  const key = r.key; const code = S.code;
+  for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'rdel', key });
+  S.ws.send(JSON.stringify({ t: 'tomb', key }));
+  for (const m of S.msgs) if (m.file) idbDel(`${code}:${m.id}`);
+  localStorage.removeItem(histKey(code)); delete ROOMS[code]; saveRooms(); S.perm = false;
+  await wait(900); toast('Room delete ho gaya'); leaveRoom();
+}
+function forgetRoom() {
+  if (!confirm('Is room ko apni list se hata dein? (Doosron ke liye room rahega)')) return;
+  const code = S.code; for (const m of S.msgs) if (m.file) idbDel(`${code}:${m.id}`);
+  localStorage.removeItem(histKey(code)); delete ROOMS[code]; saveRooms(); S.perm = false; leaveRoom();
 }
 
 /* ------------------------------------------------------------- chat UI */
@@ -275,29 +388,71 @@ function addMessage(m) {
   const stick = nearBottom() || m.out;
   addDay(m.ts);
   const row = document.createElement('div');
+  m.fromId = m.did || m.fromId;
   const first = lastSender !== (m.out ? 'me' : m.fromId);
   lastSender = m.out ? 'me' : m.fromId;
   row.className = `msg ${m.out ? 'out' : 'in'}${first ? ' gap' : ''}`;
-  row.id = `m-${m.id}`;
+  row.id = `m-${m.id}`; if (!S.loading) row.classList.add('new');
   const b = document.createElement('div'); b.className = 'bubble';
-  if (!m.out) {   /* sender name above EVERY incoming message (text, photo, video, file, voice) */
-    const w = document.createElement('div'); w.className = 'who'; w.textContent = m.from; w.style.color = COLORS[m.color % COLORS.length]; b.appendChild(w);
+  if (!m.out) {   /* DP next to, and sender name above, EVERY incoming message (text, photo, video, file, voice) */
+    const av = document.createElement('div'); av.className = 'avatar sm av'; row.appendChild(av); m.avEl = av;
+    const w = document.createElement('div'); w.className = 'who'; b.appendChild(w); m.whoEl = w;
+    paintSender(m);
   }
   const body = document.createElement('div'); body.className = 'body'; b.appendChild(body);
   const meta = document.createElement('div'); meta.className = 'meta';
-  meta.innerHTML = `<span>${fmtTime(m.ts)}</span>${m.out ? `<span class="ticks">${tickSvg(false)}</span>` : ''}`;
+  meta.innerHTML = `<span class="edtag" hidden>edited</span><span>${fmtTime(m.ts)}</span>${m.out ? `<span class="ticks">${tickSvg(false)}</span>` : ''}`;
   b.appendChild(meta);
   row.appendChild(b); $('#msgs').appendChild(row);
-  m.el = row; m.body = body; m.metaEl = meta;
-  S.msgs.push(m);
-  renderBody(m);
+  m.el = row; m.body = body; m.metaEl = meta; m.bubble = b;
+  if (!S.msgs.includes(m)) S.msgs.push(m);
+  meta.querySelector('.edtag').hidden = !m.edited;
+  renderBody(m); renderReacts(m);
+  persistSoon();
   applySearch();
   if (stick) scrollDown(false);
   return m;
 }
+const VOICE = { au: null, btn: null };
+function voiceEl(m, f) {
+  const w = document.createElement('div'); w.className = 'voice';
+  const wf = f.wf && f.wf.length ? f.wf : Array.from({ length: 40 }, (_, i) => 0.25 + 0.5 * Math.abs(Math.sin(i * 1.7)));
+  w.innerHTML = '<button class="vplay" aria-label="Play"><svg class="pl" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><svg class="ps" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button><div class="vwave">' + wf.map((v) => `<i style="height:${Math.max(14, Math.round(v * 100))}%"></i>`).join('') + '</div><span class="vdur"></span>';
+  const au = new Audio(); au.preload = 'metadata'; au.src = f.url;
+  const bars = [...w.querySelectorAll('.vwave i')], dur = w.querySelector('.vdur'), btn = w.querySelector('.vplay');
+  const total = () => (isFinite(au.duration) && au.duration > 0 ? au.duration : f.dur || 0);
+  const show = () => { const t = total(); dur.textContent = fmtDur(au.paused && !au.currentTime ? t : au.currentTime); const p = t ? au.currentTime / t : 0; bars.forEach((b, i) => b.classList.toggle('on', i / bars.length < p)); };
+  show(); au.onloadedmetadata = show; au.ontimeupdate = show;
+  au.onended = () => { au.currentTime = 0; w.classList.remove('playing'); show(); };
+  au.onpause = () => w.classList.remove('playing'); au.onplay = () => w.classList.add('playing');
+  btn.onclick = () => { if (au.paused) { if (VOICE.au && VOICE.au !== au) VOICE.au.pause(); VOICE.au = au; au.play().catch(() => {}); } else au.pause(); };
+  w.querySelector('.vwave').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(), t = total(); if (t) { au.currentTime = ((e.clientX - r.left) / r.width) * t; show(); } };
+  return w;
+}
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f|\s){1,6}$/u;
+function paintSender(m) {
+  const p = (S.people && S.people[m.did]) || { name: m.from, color: m.color };
+  if (m.whoEl) { m.whoEl.textContent = p.name || m.from; m.whoEl.style.color = COLORS[(p.color ?? m.color ?? 0) % COLORS.length]; }
+  if (m.avEl) setAvatar(m.avEl, p.name || m.from, p.color ?? m.color, p.dp || '');
+}
+const repaintSenders = () => S.msgs.forEach((m) => { if (!m.out) paintSender(m); });
+function rebuild(recs) {
+  S.loading = true;
+  const ex = new Map(S.msgs.map((m) => [m.id, m]));
+  const all = recs.map((r) => ex.get(r.id) || { ...r, out: r.did === prefs.did, state: r.file ? 'done' : undefined });
+  for (const m of S.msgs) if (!all.includes(m)) all.push(m);
+  all.sort((a, b) => a.ts - b.ts);
+  $('#msgs').innerHTML = ''; S.msgs = []; lastDay = ''; lastSender = null;
+  for (const m of all) {
+    addMessage(m);
+    if (m.file && !m.file.url && !m.del && S.perm) idbGet(bk(m)).then((b) => { if (b && S.msgs.includes(m)) { m.file.url = URL.createObjectURL(b); renderBody(m); } });
+  }
+  S.loading = false; scrollDown(false);
+}
 function renderBody(m) {
   const body = m.body; body.innerHTML = '';
+  if (m.metaEl) m.metaEl.querySelector('.edtag').hidden = !m.edited || !!m.del;
+  if (m.del) { const t = document.createElement('div'); t.className = 'deleted'; t.textContent = m.out ? '🚫 Tune ye message delete kiya' : '🚫 Ye message delete kar diya gaya'; body.appendChild(t); return; }
   if (m.text != null) {
     const t = document.createElement('div'); t.className = 'text' + (EMOJI_ONLY.test(m.text) ? ' big' : '');
     t.textContent = m.text; t.dataset.raw = m.text; body.appendChild(t);
@@ -305,6 +460,7 @@ function renderBody(m) {
   }
   const f = m.file; if (!f) return;
   const isImg = /^image\//.test(f.type), isVid = /^video\//.test(f.type), isAud = /^audio\//.test(f.type);
+  if (f.url && isAud && (f.wf || /^voice-/.test(f.name))) { body.appendChild(voiceEl(m, f)); m.stick = false; return; }
   if (f.url && isImg && prefs.preview) {
     const a = document.createElement('div'); a.className = 'media'; const im = new Image(); im.src = f.url; im.alt = f.name; im.onload = () => { if (m.stick) scrollDown(false); };
     a.appendChild(im); im.onclick = () => openViewer(f); a.appendChild(mediaMenuBtn(f)); body.appendChild(a);
@@ -378,12 +534,14 @@ $('#menu').addEventListener('click', (e) => {
   else if (act === 'profile') openSheet('sheetProfile');
   else if (act === 'settings') openSheet('sheetSettings');
   else if (act === 'copy') copyInvite();
-  else if (act === 'clear') { $('#msgs').innerHTML = ''; S.msgs = []; lastDay = ''; lastSender = null; sys('Chat saaf kar di (sirf is device pe).'); }
+  else if (act === 'clear') { if (S.perm) { for (const m of S.msgs) { hideId(m.id); if (m.file) idbDel(bk(m)); } } $('#msgs').innerHTML = ''; S.msgs = []; lastDay = ''; lastSender = null; persistNow(); sys('Chat saaf kar di (sirf is device pe).'); }
   else if (act === 'leave') leaveRoom();
+  else if (act === 'forget') forgetRoom();
+  else if (act === 'delroom') deleteRoom();
 });
 async function copyInvite() { const t = `${location.origin}/?room=${S.code}`; try { await navigator.clipboard.writeText(t); toast('Invite link copy ho gaya'); } catch { toast(`Code: ${S.code}`); } }
 $('#infoCopy').onclick = copyInvite;
-$('#backBtn').onclick = () => { if (confirm('Room chhodna hai?')) leaveRoom(); };
+$('#backBtn').onclick = () => { if (S.perm || confirm('Room chhodna hai? Temporary room hai, chat chali jayegi.')) leaveRoom(); };
 $('#headText').onclick = () => openSheet('sheetInfo');
 $('#roomAvatar').onclick = () => openSheet('sheetInfo');
 
@@ -423,6 +581,108 @@ $('#setSound').onchange = (e) => { prefs.sound = e.target.checked; savePrefs(); 
 $('#setEnter').onchange = (e) => { prefs.enterSend = e.target.checked; savePrefs(); };
 $('#setPrev').onchange = (e) => { prefs.preview = e.target.checked; savePrefs(); };
 
+
+/* ============================================================ history sync, edit, delete, long-press */
+const EDIT = { m: null };
+function syncHist(P) {
+  for (const [did, p] of Object.entries(S.people)) if (did !== prefs.did && p.dp !== undefined) ctrlSend(P, { t: 'ppl', did, name: p.name, color: p.color, dp: p.dp || '' });
+  const recs = S.msgs.filter((m) => m.del || m.text != null).slice(-300).map(plain);
+  for (let i = 0; i < recs.length; i += 25) ctrlSend(P, { t: 'hist', msgs: recs.slice(i, i + 25) });
+}
+function mergeHist(recs) {
+  const hid = new Set(ROOMS[S.code]?.hid || []); let changed = false;
+  const add = [];
+  for (const r of recs) {
+    if (!r || !r.id || hid.has(r.id)) continue;
+    const ex = S.msgs.find((m) => m.id === r.id);
+    if (ex) {
+      if (r.reacts) { ex.reacts = ex.reacts || {}; for (const [k, v] of Object.entries(r.reacts)) if (!(k in ex.reacts)) { ex.reacts[k] = v; renderReacts(ex); changed = true; } }
+      if ((r.ev || 0) > (ex.ev || 0)) { if (r.del) applyDelete(ex, r.ev, true); else { ex.text = r.text; ex.edited = true; ex.ev = r.ev; renderBody(ex); } changed = true; }
+    } else add.push(r);
+  }
+  if (add.length) rebuild(add);
+  if (changed || add.length) { applySearch(); persistSoon(); }
+}
+function applyDelete(m, ev, silent) {
+  if (m.file?.url) { try { URL.revokeObjectURL(m.file.url); } catch {} }
+  if (m.file && S.perm) idbDel(bk(m));
+  m.del = true; m.text = undefined; m.file = undefined; m.reacts = undefined; m.ev = ev || Date.now(); renderBody(m); renderReacts(m); persistSoon();
+}
+function openMsgMenu(m) {
+  const sh = $('#mmSheet'); sh.innerHTML = '';
+  const prev = document.createElement('div'); prev.className = 'mmprev'; prev.textContent = m.del ? 'Deleted message' : (m.text ?? m.file?.name ?? ''); sh.appendChild(prev);
+  if (!m.del) { const row = document.createElement('div'); row.className = 'mmreact'; row.innerHTML = QUICK.map((e, i) => `<button style="animation-delay:${i * 30}ms" data-e="${e}">${e}</button>`).join(''); row.onclick = (e) => { const b = e.target.closest('button'); if (b) { $('#mmWrap').hidden = true; setReact(m, b.dataset.e); } }; sh.insertBefore(row, sh.firstChild); }
+  const ic = { copy: '<path d="M9 9h10v11H9z M5 15V4h10"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', all: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>', me: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>', save: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>' };
+  const add = (k, label, fn, danger) => { const b = document.createElement('button'); if (danger) b.className = 'danger'; b.innerHTML = `<svg viewBox="0 0 24 24">${ic[k]}</svg><span></span>`; b.querySelector('span').textContent = label; b.onclick = () => { $('#mmWrap').hidden = true; fn(); }; sh.appendChild(b); };
+  if (!m.del && m.text != null) add('copy', 'Copy', async () => { try { await navigator.clipboard.writeText(m.text); toast('Copy ho gaya'); } catch { toast('Copy nahi hua', 'bad'); } });
+  if (!m.del && m.file?.url) add('save', 'Save to gallery', () => saveToGallery(m.file));
+  if (m.out && !m.del && m.text != null) add('edit', 'Edit karo', () => startEdit(m));
+  if (m.out && !m.del) add('all', 'Sabke liye delete', () => { const ev = Date.now(); applyDelete(m, ev); for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'del', id: m.id, ev }); });
+  add('me', 'Mere liye delete', () => { if (S.perm) { hideId(m.id); if (m.file) idbDel(bk(m)); } m.el.classList.add('gone'); setTimeout(() => m.el.remove(), 220); S.msgs = S.msgs.filter((x) => x !== m); persistSoon(); persistNow(); });
+  $('#mmWrap').hidden = false;
+}
+$('#mmWrap').addEventListener('click', (e) => { if (e.target.id === 'mmWrap') $('#mmWrap').hidden = true; });
+function startEdit(m) {
+  EDIT.m = m; $('#editbar').hidden = false; $('#editPrev').textContent = m.text;
+  input.value = m.text; syncTyping(); input.focus();
+}
+function endEdit() { EDIT.m = null; $('#editbar').hidden = true; input.value = ''; syncTyping(); }
+$('#editCancel').onclick = endEdit;
+const LP = { t: null, x: 0, y: 0, fired: false };
+const msgOf = (el) => { const row = el.closest?.('.msg'); return row ? S.msgs.find((m) => m.el === row) : null; };
+const lpStop = () => { clearTimeout(LP.t); LP.t = null; };
+$('#msgs').addEventListener('pointerdown', (e) => {
+  if (e.button > 0 || e.target.closest('.mmenu,audio,video,a,.dl')) return;
+  const m = msgOf(e.target); if (!m || !e.target.closest('.bubble')) return;
+  LP.fired = false; LP.x = e.clientX; LP.y = e.clientY; lpStop();
+  LP.t = setTimeout(() => { LP.fired = true; try { navigator.vibrate?.(15); } catch {} openMsgMenu(m); }, 450);
+});
+$('#msgs').addEventListener('pointermove', (e) => { if (LP.t && Math.hypot(e.clientX - LP.x, e.clientY - LP.y) > 10) lpStop(); });
+['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach((ev) => $('#msgs').addEventListener(ev, lpStop, true));
+$('#msgs').addEventListener('contextmenu', (e) => { if (e.target.closest('.bubble')) { e.preventDefault(); lpStop(); if (!LP.fired) { const m = msgOf(e.target); if (m) openMsgMenu(m); } } });
+$('#msgs').addEventListener('click', (e) => { if (LP.fired) { e.stopPropagation(); e.preventDefault(); LP.fired = false; } }, true);
+
+
+/* ============================================================ emoji reactions (double-tap / long-press) */
+const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+function renderReacts(m, popEmoji) {
+  if (!m.bubble) return;
+  let box = m.bubble.querySelector('.reacts'); const rs = m.reacts || {}, ids = Object.keys(rs);
+  m.el.classList.toggle('hasreact', ids.length > 0 && !m.del);
+  if (!ids.length || m.del) { if (box) box.remove(); return; }
+  if (!box) { box = document.createElement('div'); box.className = 'reacts'; m.bubble.appendChild(box); }
+  const cnt = {}; ids.forEach((k) => (cnt[rs[k]] = (cnt[rs[k]] || 0) + 1));
+  box.innerHTML = Object.entries(cnt).map(([e, n]) => `<span class="${e === popEmoji ? 'pop' : ''}">${e}${n > 1 ? `<small>${n}</small>` : ''}</span>`).join('');
+}
+function setReact(m, emoji) {
+  if (m.del) return;
+  m.reacts = m.reacts || {};
+  if (m.reacts[prefs.did] === emoji) delete m.reacts[prefs.did]; else m.reacts[prefs.did] = emoji;
+  m.rev = Date.now(); renderReacts(m, m.reacts[prefs.did]); persistSoon();
+  for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'react', id: m.id, did: prefs.did, emoji: m.reacts[prefs.did] || '', rev: m.rev });
+}
+function showReactBar(m, ev) {
+  hideReactBar(); const bar = $('#reactBar'); if (!m || m.del) return;
+  bar.innerHTML = QUICK.map((e, i) => `<button style="animation-delay:${i * 35}ms" data-e="${e}">${e}</button>`).join('');
+  bar.hidden = false;
+  const r = (m.bubble || m.el).getBoundingClientRect(), bw = bar.offsetWidth || 270, bh = bar.offsetHeight || 52;
+  let top = r.top - bh - 8; if (top < 56) top = r.bottom + 8;
+  let left = m.out ? r.right - bw : r.left; left = Math.max(8, Math.min(left, innerWidth - bw - 8));
+  bar.style.top = `${top}px`; bar.style.left = `${left}px`; bar.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; setReact(m, b.dataset.e); hideReactBar(); };
+  m.bubble?.classList.add('lp'); S.reactFor = m;
+}
+function hideReactBar() { $('#reactBar').hidden = true; if (S.reactFor?.bubble) S.reactFor.bubble.classList.remove('lp'); S.reactFor = null; }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#reactBar')) hideReactBar(); }, true);
+/* double tap on a bubble (text / voice / file card; photos open the viewer on single tap) */
+let lastTap = { id: null, t: 0 };
+$('#msgs').addEventListener('click', (e) => {
+  if (e.target.closest('.mmenu,a,audio,video,.vplay,.vwave,.media')) { lastTap = { id: null, t: 0 }; return; }
+  const m = msgOf(e.target); if (!m || !e.target.closest('.bubble')) return;
+  const now = Date.now();
+  if (lastTap.id === m.id && now - lastTap.t < 340) { lastTap = { id: null, t: 0 }; showReactBar(m); try { navigator.vibrate?.(10); } catch {} }
+  else lastTap = { id: m.id, t: now };
+});
+
 /* composer */
 const input = $('#msgInput');
 const syncTyping = () => {
@@ -436,11 +696,16 @@ input.addEventListener('keydown', (e) => {
 });
 function sendText() {
   const text = input.value.trim(); if (!text) return;
-  if (!liveCount()) { toast('Abhi koi device connected nahi hai', 'bad'); return; }
+  if (EDIT.m) {
+    const m = EDIT.m, ev = Date.now(); if (text !== m.text) { m.text = text; m.edited = true; m.ev = ev; renderBody(m); applySearch(); persistSoon(); for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'edit', id: m.id, did: m.did, text, ev }); }
+    endEdit(); return;
+  }
+  if (!liveCount() && !S.perm) { toast('Abhi koi device connected nahi hai', 'bad'); return; }
   const id = uid(), ts = Date.now();
-  const m = addMessage({ id, out: true, from: prefs.name, color: prefs.color, ts, text, acks: new Set() });
+  const m = addMessage({ id, did: prefs.did, out: true, from: prefs.name, color: prefs.color, ts, text, acks: new Set() });
+  if (!liveCount()) sys('Koi device online nahi. Message save hai, jab dost connect honge tab pahunch jayega.');
   S.groups.set(id, { m, need: new Set([...S.peers.values()].filter((p) => p.ready).map((p) => p.id)) });
-  for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'chat', id, text, ts });
+  for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'chat', id, text, ts, did: prefs.did });
   setTicks(m, 'sent');
   input.value = ''; syncTyping(); input.focus();
 }
@@ -458,46 +723,73 @@ window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => { e.preventDefault(); if (S.code && e.dataTransfer?.files?.length) handleFiles([...e.dataTransfer.files]); });
 document.addEventListener('paste', (e) => { if (!S.code) return; const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); handleFiles(fs); } });
 
-/* send button: tap = send text, hold (empty box) = record voice note */
+/* send button: tap = send text, hold (empty box) = voice note, slide up = lock, slide left = cancel */
 const fab = $('#sendBtn');
 let rec = null, holding = false;
-fab.addEventListener('click', () => { if (input.value.trim()) sendText(); });
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const WFN = 28; $('#liveWf').innerHTML = '<b></b>'.repeat(WFN);
+const liveLv = new Array(WFN).fill(0.06);
+function pushWf(v) { liveLv.push(v); liveLv.shift(); const bs = $('#liveWf').children; for (let i = 0; i < WFN; i++) bs[i].style.height = `${Math.max(12, liveLv[i] * 100)}%`; }
+fab.addEventListener('click', () => { if (rec && rec.swallow) { rec.swallow = false; return; } if (rec && rec.locked) return endRecord(false); if (input.value.trim()) sendText(); });
 fab.addEventListener('pointerdown', async (e) => {
+  if (rec) return;
   if (input.value.trim()) return;
   e.preventDefault();
   if (!liveCount()) return toast('Abhi koi device connected nahi hai', 'bad');
   try { fab.setPointerCapture(e.pointerId); } catch {}
-  const startX = e.clientX; const t0 = Date.now();
+  const sx = e.clientX, sy = e.clientY, t0 = Date.now();
   holding = true;
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast('Mic permission nahi mili', 'bad'); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { holding = false; return toast('Mic permission nahi mili', 'bad'); }
+  if (!holding) { stream.getTracks().forEach((t) => t.stop()); return; }
   const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
   const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
   const chunks = []; mr.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
-  rec = { mr, stream, cancel: false, startX, t0, chunks, mime: mr.mimeType || mime || 'audio/webm' };
+  let ctx = null, an = null; try { ctx = new (window.AudioContext || window.webkitAudioContext)(); an = ctx.createAnalyser(); an.fftSize = 256; ctx.createMediaStreamSource(stream).connect(an); } catch {}
+  rec = { mr, stream, cancel: false, sx, sy, t0, chunks, mime: mr.mimeType || mime || 'audio/webm', peaks: [], ctx, an, locked: false, gesture: true };
   mr.onstop = () => {
-    stream.getTracks().forEach((t) => t.stop());
-    clearInterval(rec?.timer); $('#recbar').hidden = true; fab.classList.remove('rec');
-    const r = rec; rec = null;
-    if (r.cancel || Date.now() - r.t0 < 600) return;
+    const r = rec; stream.getTracks().forEach((t) => t.stop()); clearInterval(r.timer); try { r.ctx && r.ctx.close(); } catch {}
+    recUi(false); rec = null;
+    const dur = (Date.now() - r.t0) / 1000;
+    if (r.cancel || dur < 0.7) return;
     const ext = /mp4/.test(r.mime) ? 'm4a' : /ogg/.test(r.mime) ? 'ogg' : 'webm';
-    handleFiles([new File(r.chunks, `voice-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.${ext}`, { type: r.mime.split(';')[0] })]);
+    const n = 40, wf = []; for (let i = 0; i < n; i++) { const a = Math.floor(i * r.peaks.length / n), b = Math.max(a + 1, Math.floor((i + 1) * r.peaks.length / n)); let mx = 0.08; for (let k = a; k < b && k < r.peaks.length; k++) mx = Math.max(mx, r.peaks[k]); wf.push(+mx.toFixed(2)); }
+    const f = new File(r.chunks, `voice-${stamp()}.${ext}`, { type: r.mime.split(';')[0] }); f.wf = wf; f.dur = Math.round(dur * 10) / 10;
+    handleFiles([f]);
   };
-  if (!holding) { stream.getTracks().forEach((t) => t.stop()); rec = null; return; }
-  mr.start(); fab.classList.add('rec'); $('#recbar').hidden = false;
-  rec.timer = setInterval(() => { const s = Math.floor((Date.now() - rec.t0) / 1000); $('#recTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 250);
-  if (rec.released) mr.stop();
+  mr.start(); recUi(true);
+  const buf = new Uint8Array(128);
+  rec.timer = setInterval(() => {
+    $('#recTime').textContent = fmtDur((Date.now() - rec.t0) / 1000);
+    let lv = 0.06 + Math.random() * 0.05;
+    if (an) { an.getByteTimeDomainData(buf); let mx = 0; for (const v of buf) mx = Math.max(mx, Math.abs(v - 128)); lv = Math.min(1, Math.max(0.08, mx / 60)); }
+    rec.peaks.push(lv); pushWf(lv);
+  }, 90);
 });
-const endRec = (cancelIf) => (e) => {
+function recUi(on) {
+  $('#recbar').hidden = !on; $('#recLock').hidden = !on || (rec && rec.locked);
+  $('#composer').classList.toggle('recording', on); fab.classList.toggle('rec', on);
+  if (!on) { $('#composer').classList.remove('locked'); $('#recTrash').hidden = true; $('#slideCancel').style.cssText = ''; $('#recLock').style.transform = ''; fab.style.transform = ''; liveLv.fill(0.06); pushWf(0.06); $('#recTime').textContent = '0:00'; }
+  else { $('#recTrash').hidden = true; $('#slideCancel').hidden = false; }
+}
+function lockRec() { if (!rec || rec.locked) return; rec.locked = true; rec.swallow = false; $('#composer').classList.add('locked'); fab.classList.remove('rec'); fab.style.transform = ''; $('#recLock').hidden = true; $('#slideCancel').hidden = true; $('#recTrash').hidden = false; try { navigator.vibrate?.(20); } catch {} }
+function endRecord(cancel) { holding = false; if (!rec) return; rec.cancel = !!cancel; if (rec.mr.state === 'recording') rec.mr.stop(); }
+fab.addEventListener('pointermove', (e) => {
+  if (!rec || rec.locked) return;
+  const dx = e.clientX - rec.sx, dy = rec.sy - e.clientY, cx = Math.min(0, dx), up = Math.min(80, Math.max(0, dy));
+  const sc = $('#slideCancel'); sc.style.transform = `translateX(${cx * 0.7}px)`; sc.style.opacity = String(Math.max(0, 1 + cx / 110));
+  fab.style.transform = `translate(${cx * 0.5}px,${-up * 0.7}px) scale(1.3)`;
+  $('#recLock').style.transform = `translateY(${-up * 0.3}px) scale(${1 + up / 240})`;
+  if (dx < -100) endRecord(true); else if (dy > 80) lockRec();
+});
+fab.addEventListener('pointerup', (e) => {
   holding = false;
   if (!rec) return;
-  if (cancelIf && e.clientX - rec.startX > -80) { /* normal release */ }
-  else if (cancelIf) rec.cancel = true;
-  if (rec.mr.state === 'recording') rec.mr.stop(); else rec.released = true;
-};
-fab.addEventListener('pointerup', endRec(true));
-fab.addEventListener('pointercancel', () => { holding = false; if (rec) { rec.cancel = true; if (rec.mr.state === 'recording') rec.mr.stop(); else rec.released = true; } });
-$('#recCancel').onclick = () => { if (rec) { rec.cancel = true; rec.mr.stop(); } };
+  if (rec.locked) { if (rec.gesture) { rec.gesture = false; rec.swallow = true; } return; }
+  endRecord(e.clientX - rec.sx < -100);
+});
+fab.addEventListener('pointercancel', () => { holding = false; if (rec && !rec.locked) endRecord(true); });
+$('#recTrash').onclick = () => endRecord(true);
 fab.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /* ------------------------------------------------------------ status */
@@ -532,14 +824,14 @@ async function routeOf(pc) {
 }
 const sendSig = (to, data) => S.ws.send(JSON.stringify({ t: 'sig', to, data }));
 const ctrlSend = (P, o) => { try { P.ctrl.send(JSON.stringify(o)); } catch {} };
-const profMsg = () => ({ t: 'prof', name: prefs.name, color: prefs.color, about: prefs.about, dp: prefs.dp || '' });
-const broadcastProfile = () => { for (const P of S.peers.values()) if (P.ready) ctrlSend(P, profMsg()); };
-const broadcastRoom = () => { for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'room', ...S.room, by: prefs.name }); };
+const profMsg = () => ({ t: 'prof', did: prefs.did, name: prefs.name, color: prefs.color, about: prefs.about, dp: prefs.dp || '' });
+const broadcastProfile = () => { if (S.people) { S.people[prefs.did] = { name: prefs.name, color: prefs.color, dp: prefs.dp || '' }; persistRoom(); } for (const P of S.peers.values()) if (P.ready) ctrlSend(P, profMsg()); };
+const broadcastRoom = () => { persistRoom(); for (const P of S.peers.values()) if (P.ready) ctrlSend(P, { t: 'room', ...S.room, by: prefs.name }); };
 
 function startPeer(id, initiator) {
   if (S.peers.has(id)) return S.peers.get(id);
   const pc = new RTCPeerConnection({ iceServers: S.iceServers, bundlePolicy: 'max-bundle', iceTransportPolicy: RELAY_ONLY ? 'relay' : 'all' });
-  const P = { id, pc, ctrl: null, ready: false, short: id.slice(0, 4), prof: null };
+  const P = { id, pc, ctrl: null, ready: false, short: id.slice(0, 4), prof: null, t0: Date.now() };
   S.peers.set(id, P);
   refreshState();
   pc.onconnectionstatechange = async () => {
@@ -599,28 +891,44 @@ function attachCtrl(P, ch) {
     routeOf(P.pc).then((r) => { P.route = r; refreshState(); });
     ctrlSend(P, profMsg());
     if (S.room.v) ctrlSend(P, { t: 'room', ...S.room, by: prefs.name });
+    if (S.perm) syncHist(P);
     refreshState();
   };
   ch.onopen = open; if (ch.readyState === 'open') open();
-  ch.onclose = () => { P.ready = false; refreshState(); };
+  ch.onclose = () => { P.ready = false; refreshState(); setTimeout(() => { if (!P.ready && S.peers.get(P.id) === P) dropPeer(P.id); }, 4000); };
   ch.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (m.t === 'prof') {
-      const first = !P.prof; P.prof = { name: m.name, color: m.color, about: m.about, dp: m.dp || '' };
+      const first = !P.prof; P.prof = { did: m.did || P.id, name: m.name, color: m.color, about: m.about, dp: m.dp || '' };
+      S.people[P.prof.did] = { name: m.name, color: m.color, dp: m.dp || '' }; repaintSenders(); persistRoom();
       if (first && !P.joinedShown) { P.joinedShown = true; sys(`${m.name} aa gaya`); beep(); }
       refreshState();
       if (!$('#sheetInfo').hidden) renderInfo();
     } else if (m.t === 'room') {
+      if (m.ohash && !S.room.ohash) { S.room.ohash = m.ohash; persistRoom(); }
       if ((m.v || 0) > S.room.v) {
         const nameChanged = m.name !== S.room.name, dpChanged = m.dp !== S.room.dp;
-        S.room = { name: m.name || '', dp: m.dp || '', v: m.v };
-        applyRoom();
+        S.room = { name: m.name || '', dp: m.dp || '', v: m.v, ...((m.ohash || S.room.ohash) ? { ohash: m.ohash || S.room.ohash } : {}) };
+        applyRoom(); persistRoom();
         if (nameChanged && m.name) sys(`${m.by || 'Kisi ne'} ne room ka naam "${m.name}" kar diya`);
         else if (dpChanged) sys(`${m.by || 'Kisi ne'} ne room ki photo badli`);
       }
     } else if (m.t === 'chat') {
-      addMessage({ id: `${P.id}-${m.id}`, out: false, fromId: P.id, from: P.prof?.name || 'Device', color: P.prof?.color ?? 0, ts: m.ts || Date.now(), text: m.text });
+      if (S.msgs.some((x) => x.id === m.id) || ROOMS[S.code]?.hid?.includes(m.id)) { ctrlSend(P, { t: 'ack', id: m.id }); return; }
+      addMessage({ id: m.id, did: m.did || P.prof?.did || P.id, out: false, from: P.prof?.name || 'Device', color: P.prof?.color ?? 0, ts: m.ts || Date.now(), text: m.text });
       ctrlSend(P, { t: 'ack', id: m.id }); beep();
+    } else if (m.t === 'hist') {
+      mergeHist(m.msgs || []);
+    } else if (m.t === 'ppl') {
+      if (m.did && m.did !== prefs.did) { S.people[m.did] = { name: m.name, color: m.color, dp: m.dp || '' }; repaintSenders(); persistRoom(); }
+    } else if (m.t === 'edit') {
+      const x = S.msgs.find((q) => q.id === m.id && q.did === (m.did || q.did)); if (x && !x.out && !x.del && (m.ev || 0) >= (x.ev || 0)) { x.text = m.text; x.edited = true; x.ev = m.ev; renderBody(x); applySearch(); persistSoon(); }
+    } else if (m.t === 'react') {
+      const x = S.msgs.find((q) => q.id === m.id); if (x && !x.del && m.did) { x.reacts = x.reacts || {}; if (m.emoji) x.reacts[m.did] = m.emoji; else delete x.reacts[m.did]; renderReacts(x, m.emoji); persistSoon(); if (m.emoji) beep(); }
+    } else if (m.t === 'del') {
+      const x = S.msgs.find((q) => q.id === m.id); if (x && !x.out) applyDelete(x, m.ev);
+    } else if (m.t === 'rdel') {
+      onTomb(m.key);
     } else if (m.t === 'ack') {
       const g = S.groups.get(m.id); if (!g) return;
       g.need.delete(P.id); setTicks(g.m, g.need.size ? 'sent' : 'read');
@@ -629,7 +937,7 @@ function attachCtrl(P, ch) {
     } else if (m.t === 'meta') {
       const rec = S.incoming.get(m.id) || { chunks: [], received: 0 };
       Object.assign(rec, { name: m.name, size: m.size, type: m.type, P });
-      if (!rec.msg) rec.msg = addMessage({ id: `${P.id}-${m.id}`, out: false, fromId: P.id, from: P.prof?.name || 'Device', color: P.prof?.color ?? 0, ts: m.ts || Date.now(), file: { name: m.name, size: m.size, type: m.type }, state: 'recv', pct: 0, stick: true });
+      if (!rec.msg) rec.msg = addMessage({ id: m.id, did: m.did || P.prof?.did || P.id, out: false, from: P.prof?.name || 'Device', color: P.prof?.color ?? 0, ts: m.ts || Date.now(), file: { name: m.name, size: m.size, type: m.type, wf: m.wf, dur: m.dur }, state: 'recv', pct: 0, stick: true });
       S.incoming.set(m.id, rec); maybeFinalize(m.id);
     } else if (m.t === 'end') { const rec = S.incoming.get(m.id); if (rec) rec.endSeen = true; }
   };
@@ -644,10 +952,11 @@ function handleFiles(files) {
 function queueSend(file) {
   const gid = uid();
   const url = /^(image|video|audio)\//.test(file.type) ? URL.createObjectURL(file) : null;
-  const m = addMessage({ id: gid, out: true, from: prefs.name, color: prefs.color, ts: Date.now(), file: { name: file.name, size: file.size, type: file.type, url }, state: 'send', pct: 0, stick: true });
+  const m = addMessage({ id: gid, did: prefs.did, out: true, from: prefs.name, color: prefs.color, ts: Date.now(), file: { name: file.name, size: file.size, type: file.type, url, wf: file.wf, dur: file.dur }, state: 'send', pct: 0, stick: true });
   const peers = [...S.peers.values()].filter((p) => p.ready);
   const grp = { m, file, sts: [], need: new Set(peers.map((p) => p.id)), t0: performance.now(), lastT: performance.now(), lastB: 0 };
   S.groups.set(gid, grp);
+  if (S.perm) idbPut(`${S.code}:${gid}`, file);
   for (const P of peers) { const st = { id: gid, P, file, sent: 0, grp, done: false }; grp.sts.push(st); S.sending.set(`${gid}:${P.id}`, st); pump(st); }
 }
 function groupProgress(grp) {
@@ -657,7 +966,7 @@ function groupProgress(grp) {
   if (now - grp.lastT > 400) { const bps = ((tot - grp.lastB) / (now - grp.lastT)) * 1000; m.speed = `${human(bps)}/s`; grp.lastT = now; grp.lastB = tot; }
   else if (m.pct < 100) { /* throttle re-render */ }
   if (now - (grp.lastR || 0) > 200) { grp.lastR = now; renderBody(m); }
-  if (grp.sts.every((s) => s.done)) { m.state = 'done'; m.speed = ''; setTicks(m, 'sent'); renderBody(m); S.stats.sentBytes += grp.file.size; }
+  if (grp.sts.every((s) => s.done)) { m.state = 'done'; m.speed = ''; setTicks(m, 'sent'); renderBody(m); S.stats.sentBytes += grp.file.size; persistSoon(); }
 }
 async function pump(st) {
   const { file, grp } = st; const P = st.P;
@@ -666,7 +975,7 @@ async function pump(st) {
   ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = LOW_WATER;
   ch.onopen = async () => {
     const maxMsg = Math.max(SAFE_MSG, P.pc?.sctp?.maxMessageSize || 0);
-    ctrlSend(P, { t: 'meta', id: st.id, name: file.name, size: file.size, type: file.type || 'application/octet-stream', ts: Date.now() });
+    ctrlSend(P, { t: 'meta', id: st.id, did: prefs.did, name: file.name, size: file.size, type: file.type || 'application/octet-stream', ts: Date.now(), wf: file.wf, dur: file.dur });
     let offset = 0;
     try {
       while (offset < file.size) {
@@ -727,7 +1036,7 @@ function maybeFinalize(id) {
   rec.finalized = true;
   const blob = new Blob(rec.chunks, { type: rec.type || 'application/octet-stream' });
   rec.chunks = [];
-  const m = rec.msg; m.file.url = URL.createObjectURL(blob); m.file.size = blob.size; m.state = 'done'; m.speed = ''; m.stick = nearBottom();
+  const m = rec.msg; m.file.url = URL.createObjectURL(blob); m.file.size = blob.size; m.state = 'done'; m.speed = ''; m.stick = nearBottom(); if (S.perm) idbPut(`${S.code}:${m.id}`, blob); persistSoon();
   S.stats.recvBytes += blob.size;
   renderBody(m); if (m.stick) setTimeout(() => scrollDown(false), 60);
   ctrlSend(rec.P, { t: 'ack', id }); beep();
@@ -819,8 +1128,16 @@ async function startCam() {
   stopCam();
   CAM.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: CAM.facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   const v = $('#camVideo'); v.srcObject = CAM.stream; await v.play().catch(() => {});
+  const tr = CAM.stream.getVideoTracks()[0]; let caps = {}; try { caps = tr.getCapabilities ? tr.getCapabilities() : {}; } catch {}
+  CAM.canTorch = !!caps.torch; CAM.torch = false; updTorch();
 }
-function stopCam() { if (CAM.stream) CAM.stream.getTracks().forEach((t) => t.stop()); CAM.stream = null; $('#camVideo').srcObject = null; }
+function updTorch() { const b = $('#camTorch'); b.hidden = CAM.facing === 'user'; b.classList.toggle('on', CAM.torch); b.querySelector('span').textContent = CAM.torch ? 'Torch on' : 'Torch'; }
+$('#camTorch').onclick = async () => {
+  const tr = CAM.stream?.getVideoTracks()[0];
+  if (!tr || !CAM.canTorch) return toast('Is camera mein torch support nahi hai (iPhone Safari pe nahi chalti)', 'bad');
+  try { await tr.applyConstraints({ advanced: [{ torch: !CAM.torch }] }); CAM.torch = !CAM.torch; updTorch(); } catch { toast('Torch on nahi ho payi', 'bad'); }
+};
+function stopCam() { CAM.torch = false; if (CAM.stream) CAM.stream.getTracks().forEach((t) => t.stop()); CAM.stream = null; $('#camVideo').srcObject = null; }
 async function openCamera() {
   if (!navigator.mediaDevices?.getUserMedia) { $('#fCam').click(); return; }
   try { $('#camera').hidden = false; await startCam(); }
@@ -999,4 +1316,10 @@ function sendEdited(file, caption) {
   if (caption) { const old = input.value; input.value = caption; sendText(); input.value = old; syncTyping(); }
   nextEdit();
 }
+S.people = {};
+S.ws.needHello = () => S.perm && S.code && !liveCount();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.perm && S.code && !liveCount()) S.ws.hello(); });
+window.addEventListener('online', () => { if (S.perm && S.code && !liveCount()) S.ws.hello(); });
+window.addEventListener('pagehide', () => { try { persistNow(); } catch {} });
+renderRooms();
 window.__rs = S;

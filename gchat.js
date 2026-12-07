@@ -441,6 +441,7 @@ function renderChat() {
     <div class="greplybar" id="gReplyBar" hidden><span class="greplyinfo"><b id="gReplyName"></b><span id="gReplyText"></span></span><button class="gicon dark" id="gReplyCancel" aria-label="Cancel reply"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <footer class="gcomposer">
       <button class="gicon dark" id="gEmoji" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 14a5.2 5.2 0 007 0"/></svg></button>
+      <button class="gicon dark" id="gCam" aria-label="Camera"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1V8a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
       <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
       <textarea id="gInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
@@ -453,6 +454,7 @@ function renderChat() {
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <button class="gscrolldown" id="gScrollDown" hidden aria-label="Scroll to bottom"><svg viewBox="0 0 24 24"><path d="M12 16l-6-6h12z"/></svg></button>
     <input id="gPhoto" type="file" accept="image/*" hidden />
+    <input id="gCamInput" type="file" accept="image/*" capture="environment" hidden />
   </div>`;
   $("#gBack").onclick = () => {
     if (S.unsubMsgs) S.unsubMsgs();
@@ -490,6 +492,8 @@ function renderChat() {
     }
   });
   $("#gAttach").onclick = () => $("#gPhoto").click();
+  $("#gCam").onclick = () => $("#gCamInput").click();
+  $("#gCamInput").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
   $("#gPhoto").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
   const dmBar = $("#gDmSearch"), dmInp = $("#gDmSearchInput");
   S.dmIdx = -1;

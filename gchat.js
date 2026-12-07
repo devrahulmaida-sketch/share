@@ -887,11 +887,16 @@ async function afterSignIn(result) {
   if (!S.user) return;
   const { priv, jwkPub } = await loadOrCreateKeys();
   S.priv = priv; S.myPub = jwkPub;
-  await setDoc(doc(db, "users", S.user.uid), {
+  const udocPre = await getDoc(doc(db, "users", S.user.uid));
+  const existingPub = udocPre.exists() ? udocPre.data().pubKey : null;
+  const profile = {
     name: S.user.displayName || "", email: (S.user.email || "").toLowerCase(),
-    photoURL: S.user.photoURL || "", pubKey: jwkPub, updatedAt: serverTimestamp()
-  }, { merge: true });
-  const udoc = await getDoc(doc(db, "users", S.user.uid));
+    photoURL: S.user.photoURL || "", updatedAt: serverTimestamp()
+  };
+  if (!existingPub) profile.pubKey = jwkPub;
+  else S.foreignKey = JSON.stringify(existingPub) !== JSON.stringify(jwkPub);
+  await setDoc(doc(db, "users", S.user.uid), profile, { merge: true });
+  const udoc = udocPre;
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];
   S.archived = (udoc.exists() && udoc.data().archived) || [];
   const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});

@@ -387,6 +387,7 @@ function renderChat() {
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
+    <button class="gscrolldown" id="gScrollDown" hidden aria-label="Scroll to bottom"><svg viewBox="0 0 24 24"><path d="M12 16l-6-6h12z"/></svg></button>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
   $("#gBack").onclick = () => {
@@ -487,7 +488,20 @@ function renderBubbles() {
       <span class="gmeta">${x.stars && x.stars[S.user.uid] ? '<span class="gstar">★</span> ' : ""}${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
-  el.scrollTop = el.scrollHeight;
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
+  if (nearBottom || S.forceScroll) { el.scrollTop = el.scrollHeight; S.forceScroll = false; }
+  const sd = $("#gScrollDown");
+  if (sd) {
+    sd.hidden = nearBottom;
+    if (!sd.dataset.hooked) {
+      sd.dataset.hooked = "1";
+      sd.onclick = () => { el.scrollTop = el.scrollHeight; sd.hidden = true; };
+      el.addEventListener("scroll", () => {
+        const nb = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
+        sd.hidden = nb;
+      });
+    }
+  }
   if (S.dmApply && $("#gDmSearch") && !$("#gDmSearch").hidden && $("#gDmSearchInput").value.trim()) S.dmApply();
   const ctx = $("#gCtxMenu");
   const openCtx = (b, x, y) => {
@@ -751,6 +765,7 @@ async function sendPayload(obj) {
   if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
   const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
   const { iv, ct } = await encMsg(key, obj);
+  S.forceScroll = true;
   await addDoc(collection(db, "chats", cid, "msgs"), { from: S.user.uid, iv, ct, ts: serverTimestamp() });
   await updateDoc(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastFrom: S.user.uid, lastIv: iv, lastCt: ct });
 }

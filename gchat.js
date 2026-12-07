@@ -2,7 +2,7 @@
 // Normal room mode (app.js) is untouched; this module owns only #gapp.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limit, getDocs, getCountFromServer, addDoc, onSnapshot, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limit, getDocs, getCountFromServer, addDoc, onSnapshot, serverTimestamp, writeBatch, deleteField } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDbuRyiHk7F89GZ0y4J6LpEL3-9ujCeSlI",
@@ -345,7 +345,7 @@ async function openChat(peerUid) {
     for (const d of snap.docs) {
       const m = d.data();
       const dec = m.deleted ? null : (key ? await decMsg(key, m.iv, m.ct) : null);
-      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted });
+      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted, reactions: m.reactions || {} });
     }
     S.msgs = out;
     renderBubbles();
@@ -379,7 +379,8 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReply">Reply</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <input id="gPhoto" type="file" accept="image/*" hidden />
@@ -474,6 +475,7 @@ function renderBubbles() {
     }
     return sep + `
     <div class="gbubble ${mine ? "me" : "them"}" data-mid="${x.id}" data-ts="${x.ts}">
+      ${(() => { const ev = Object.values(x.reactions || {}); return ev.length ? `<span class="greaction">${[...new Set(ev)].join("")}${ev.length > 1 ? " " + ev.length : ""}</span>` : ""; })()}
       ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${fmtTime(x.ts)}${ticks}</span>
@@ -491,6 +493,7 @@ function renderBubbles() {
     $("#gCtxDelete").hidden = !mine2 || m.deleted;
     $("#gCtxReply").hidden = m.deleted;
     $("#gCtxInfo").hidden = !mine2 || m.deleted;
+    $("#gCtxReact").hidden = m.deleted;
     ctx.hidden = false;
     const pw = ctx.offsetWidth, ph = ctx.offsetHeight;
     const page = b.closest(".gpage").getBoundingClientRect();
@@ -501,8 +504,27 @@ function renderBubbles() {
   };
   if (!S.ctxHooked) {
     S.ctxHooked = true;
-    document.addEventListener("click", e => { const c = $("#gCtxMenu"); if (c && !c.hidden && !e.target.closest("#gCtxMenu")) c.hidden = true; });
+    document.addEventListener("click", e => {
+      const c = $("#gCtxMenu"); if (c && !c.hidden && !e.target.closest("#gCtxMenu")) c.hidden = true;
+      const rb = $("#gReactBar"); if (rb && !rb.hidden && !e.target.closest("#gReactBar") && !e.target.closest("#gCtxMenu")) rb.hidden = true;
+    });
   }
+  const rbar = $("#gReactBar");
+  if (rbar && !rbar.dataset.built) {
+    rbar.dataset.built = "1";
+    ["👍", "❤️", "😂", "😮", "😢", "🙏"].forEach(em => {
+      const bb = document.createElement("button");
+      bb.textContent = em; bb.className = "greactbtn";
+      bb.onclick = () => { rbar.hidden = true; toggleReact(ctx.dataset.mid, em); };
+      rbar.appendChild(bb);
+    });
+  }
+  $("#gCtxReact").onclick = () => {
+    rbar.hidden = false;
+    rbar.style.left = ctx.style.left;
+    rbar.style.top = ctx.style.top;
+    ctx.hidden = true;
+  };
   $("#gCtxReply").onclick = () => {
     const m = S.msgs.find(mm => mm.id === ctx.dataset.mid);
     ctx.hidden = true;
@@ -563,6 +585,19 @@ async function toggleVoice() {
     const btn = $("#gMic"); if (btn) btn.classList.add("rec");
     toast("Recording… dobara dabao bhejne ke liye");
   } catch (e) { toast("Mic ki permission chahiye"); }
+}
+
+async function toggleReact(mid, emoji) {
+  if (!S.openChat || !mid) return;
+  const mref = doc(db, "chats", S.openChat.cid, "msgs", mid);
+  const cur = S.msgs.find(m => m.id === mid);
+  try {
+    if (cur && cur.reactions && cur.reactions[S.user.uid] === emoji) {
+      await updateDoc(mref, { ["reactions." + S.user.uid]: deleteField() });
+    } else {
+      await updateDoc(mref, { ["reactions." + S.user.uid]: emoji });
+    }
+  } catch (e) { /* ignore */ }
 }
 
 function showMsgInfo(x) {

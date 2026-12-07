@@ -371,3 +371,7 @@ button.avatar{cursor:pointer}
 .gtyping{color:#00a884;font-weight:500}
 .gunreaddiv{display:flex;justify-content:center;margin:6px 0}
 .gunreaddiv span{background:#dcf1f8;color:#54656f;font-size:12.5px;padding:4px 12px;border-radius:8px;box-shadow:0 1px 1px rgba(11,20,26,.08)}
+
+.gkeybanner{display:flex;align-items:center;gap:8px;background:#fff3cd;color:#5f4b00;padding:10px 12px;font-size:13px}
+.gkeybanner span{flex:1}
+.gkeybanner button{background:#075e54;color:#fff;border:0;border-radius:8px;padding:8px 10px;font-size:13px;white-space:nowrap}

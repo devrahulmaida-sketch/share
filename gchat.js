@@ -409,7 +409,8 @@ function renderChat() {
   };
   document.addEventListener("click", e => { if (!panel.hidden && !e.target.closest("#gEmojiPanel") && !e.target.closest("#gEmoji")) panel.hidden = true; });
   const syncComposerBtns = () => { const has = $("#gInput").value.trim().length > 0; $("#gSend").hidden = !has; $("#gMic").hidden = has; };
-  $("#gInput").addEventListener("input", syncComposerBtns);
+  const autoGrow = () => { const t = $("#gInput"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 110) + "px"; };
+  $("#gInput").addEventListener("input", () => { syncComposerBtns(); autoGrow(); });
   syncComposerBtns();
   $("#gInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); } });
   let lastTypeSent = 0;
@@ -541,7 +542,9 @@ function renderBubbles() {
     b.oncontextmenu = e => { e.preventDefault(); openCtx(b, e.clientX, e.clientY); };
     let hold = null;
     b.addEventListener("touchstart", e => { const t = e.touches[0]; hold = setTimeout(() => openCtx(b, t.clientX, t.clientY), 600); }, { passive: true });
-    b.addEventListener("touchend", () => clearTimeout(hold));
+    b.addEventListener("dblclick", () => toggleReact(b.dataset.mid, "❤️"));
+    let lastTap = 0;
+    b.addEventListener("touchend", () => { clearTimeout(hold); const now = Date.now(); if (now - lastTap < 350) toggleReact(b.dataset.mid, "❤️"); lastTap = now; });
     b.addEventListener("touchmove", () => clearTimeout(hold));
   });
 }

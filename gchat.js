@@ -320,11 +320,13 @@ function renderChat() {
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
     <main class="gmsgs" id="gMsgs"></main>
     <footer class="gcomposer">
+      <button class="gicon dark" id="gEmoji" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 14a5.2 5.2 0 007 0"/></svg></button>
       <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
       <textarea id="gInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
+    <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
   $("#gBack").onclick = () => {
@@ -336,6 +338,19 @@ function renderChat() {
   };
   $("#gSend").onclick = sendText;
   $("#gMic").onclick = toggleVoice;
+  const EMOJIS = "😀 😁 😂 🤣 😊 😇 🙂 😉 😍 😘 😜 🤪 🤔 🤨 😐 😴 😌 😎 🤩 🥳 😢 😭 😤 😠 🤯 😳 🥺 😬 🙄 😏 😷 🤒 🤕 🤢 🤮 🥵 🥶 😱 😨 😰 😥 🤗 🤫 🤥 😶 🙃 😔 😪 🤐 🤑 😋 😛 😝 🤭 😅 😆 😹 🙏 👍 👎 👊 ✊ 🤝 👏 🙌 💪 ☝️ 👆 👇 👈 👉 ✌️ 🤞 🤟 🤘 👌 🖐️ ✋ ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💖 💯 🔥 ✨ 🎉 🎂 🎁 ⚡ 🌟 ⭐ 🌈 ☀️ 🌙 🍕 🍔 🍟 ☕ 🏏 ⚽ 🏆 🚀 💻 📱 🎧 🎵 ✔️ ✅ ❌".split(" ");
+  const panel = $("#gEmojiPanel");
+  panel.innerHTML = EMOJIS.map(em => `<button type="button" class="gemoji">${em}</button>`).join("");
+  $("#gEmoji").onclick = () => { panel.hidden = !panel.hidden; };
+  panel.onclick = e => {
+    const b = e.target.closest(".gemoji"); if (!b) return;
+    const inp = $("#gInput");
+    const s = inp.selectionStart ?? inp.value.length, t = inp.selectionEnd ?? s;
+    inp.value = inp.value.slice(0, s) + b.textContent + inp.value.slice(t);
+    inp.selectionStart = inp.selectionEnd = s + b.textContent.length;
+    inp.focus(); inp.dispatchEvent(new Event("input"));
+  };
+  document.addEventListener("click", e => { if (!panel.hidden && !e.target.closest("#gEmojiPanel") && !e.target.closest("#gEmoji")) panel.hidden = true; });
   const syncComposerBtns = () => { const has = $("#gInput").value.trim().length > 0; $("#gSend").hidden = !has; $("#gMic").hidden = has; };
   $("#gInput").addEventListener("input", syncComposerBtns);
   syncComposerBtns();

@@ -173,14 +173,15 @@ async function loadContacts() {
   let list = [];
   if (S.accessToken) {
     try {
-      const r = await fetch("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,photos&pageSize=1000", { headers: { Authorization: "Bearer " + S.accessToken } });
+      const r = await fetch("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,phoneNumbers,photos&pageSize=1000&sortOrder=FIRST_NAME_ASCENDING", { headers: { Authorization: "Bearer " + S.accessToken } });
       if (r.ok) {
         const j = await r.json();
         list = (j.connections || []).map(c => ({
           name: (c.names && c.names[0] && c.names[0].displayName) || "",
           email: (c.emailAddresses && c.emailAddresses[0] && c.emailAddresses[0].value || "").toLowerCase(),
+          phone: (c.phoneNumbers && c.phoneNumbers[0] && c.phoneNumbers[0].canonicalForm || c.phoneNumbers && c.phoneNumbers[0] && c.phoneNumbers[0].value || ""),
           photo: (c.photos && c.photos[0] && c.photos[0].url) || ""
-        })).filter(c => c.email);
+        })).filter(c => c.name || c.email);
       }
     } catch (e) { /* fall through */ }
   }
@@ -211,8 +212,8 @@ async function renderContacts() {
   usersSnap.forEach(d => { const u = d.data(); if (u.email) byEmail[u.email.toLowerCase()] = { uid: d.id, ...u }; });
   const onApp = [], offApp = [];
   for (const c of contacts) {
-    if (c.email === S.user.email.toLowerCase()) continue;
-    (byEmail[c.email] ? onApp : offApp).push({ ...c, onUid: byEmail[c.email] && byEmail[c.email].uid });
+    if (c.email && c.email === S.user.email.toLowerCase()) continue;
+    (c.email && byEmail[c.email] ? onApp : offApp).push({ ...c, onUid: c.email && byEmail[c.email] && byEmail[c.email].uid });
   }
   // registered users not in contacts (e.g. already chatting)
   const contactEmails = new Set(contacts.map(c => c.email));
@@ -220,17 +221,17 @@ async function renderContacts() {
   $("#gContactCount").textContent = `${onApp.length + extraUsers.length} on Rahul Share · ${contacts.length} contacts`;
   const row = (c, on) => `
     <button class="gchatrow" ${on ? `data-uid="${c.onUid}"` : "data-off=1"}>
-      ${avatarHtml({ photoURL: c.photo, name: c.name || c.email }, 44)}
-      <span class="grow-main"><span class="grow-top"><b>${esc(c.name || c.email)}</b></span>
-      <span class="grow-sub"><span class="gprev">${esc(c.email)}</span></span></span>
-      ${on ? "" : '<span class="ginvite">not on app</span>'}
+      ${avatarHtml({ photoURL: c.photo, name: c.name || c.email || c.phone }, 44)}
+      <span class="grow-main"><span class="grow-top"><b>${esc(c.name || c.email || c.phone)}</b></span>
+      <span class="grow-sub"><span class="gprev">${esc(c.email || c.phone || "")}</span></span></span>
+      ${on ? "" : '<span class="ginvite">invite</span>'}
     </button>`;
   $("#gContactList").innerHTML =
     (onApp.length + extraUsers.length ? `<div class="gsechead">Rahul Share pe hain</div>${onApp.map(c => row(c, true)).join("")}${extraUsers.map(c => row(c, true)).join("")}` : "") +
-    (offApp.length ? `<div class="gsechead">Abhi app pe nahi</div>${offApp.map(c => row(c, false)).join("")}` : "") +
+    (offApp.length ? `<div class="gsechead">Abhi Rahul Share pe nahi</div>${offApp.map(c => row(c, false)).join("")}` : "") +
     (!contacts.length ? `<div class="gempty"><p class="muted">Google contacts nahi mil sake. Upar Gmail address se add karo.</p></div>` : "");
   document.querySelectorAll("#gContactList .gchatrow").forEach(r => r.onclick = () => {
-    if (r.dataset.off) { toast("Ye abhi Rahul Share pe nahi hai. Unhe bolo app kholne ko!"); return; }
+    if (r.dataset.off) { toast("Ye abhi Rahul Share pe nahi hai. Unhe share.rahulmaida.com bhejo!"); return; }
     openChat(r.dataset.uid);
   });
 }

@@ -28,6 +28,9 @@
       <div class="codeinputs" id="codeinputs"><input id="codeOne" inputmode="numeric" maxlength="8" placeholder="Room code" autocomplete="off" aria-label="Room code" /></div>
       <button class="btn" id="joinBtn" disabled>Join</button>
     </div>
+    <div class="or"><span>ya</span></div>
+    <button class="btn google" id="googleBtn"><svg viewBox="0 0 24 24" class="glogo"><path fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6c-.3 1.4-1 2.5-2.2 3.3v2.8h3.6c2.1-1.9 3.2-4.8 3.2-8.1z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.6H2.1v2.9C3.9 20.6 7.6 23 12 23z"/><path fill="#FBBC05" d="M5.8 14c-.2-.7-.4-1.4-.4-2.1s.1-1.4.4-2.1V6.9H2.1C1.4 8.4 1 10.1 1 12s.4 3.6 1.1 5.1L5.8 14z"/><path fill="#EA4335" d="M12 5.5c1.6 0 3.1.6 4.2 1.7l3.2-3.2C17.5 2.2 15 1 12 1 7.6 1 3.9 3.4 2.1 6.9L5.8 9.8C6.7 7.1 9.1 5.5 12 5.5z"/></svg>Continue with Google</button>
+    <p class="tiny muted">Google se: permanent, end-to-end encrypted chat bina phone number ke. Contacts bhi dikhte hain.</p>
     <p class="tiny muted">Chat aur files seedha device se device jaate hain. Temporary room ka code 3 digit ka hai, isliye secret cheezein mat bhejo.</p>
   </div>
   <div class="myrooms" id="myroomsWrap" hidden><h3>Tere rooms</h3><div id="myrooms"></div></div>
@@ -86,6 +89,9 @@
 </section>
 
 <!-- ============ SHEETS ============ -->
+<!-- ============ GOOGLE MODE ============ -->
+<section id="gapp" class="gapp" hidden></section>
+
 <div class="scrim" id="scrim" hidden></div>
 <aside class="sheet" id="sheetInfo" hidden>
   <div class="sheethead"><button class="icon dark" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><b>Room info</b></div>
@@ -165,5 +171,6 @@
 <div class="viewer" id="viewer" hidden><button class="icon" id="viewerClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button><div id="viewerBody"></div><button class="btn primary viewersave" id="viewerSave">Save to gallery</button></div>
 </div>
 <script src="/app.js" type="module"></script>
+<script src="/gchat.js" type="module"></script>
 </body>
 </html>

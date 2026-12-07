@@ -309,3 +309,12 @@ button.avatar{cursor:pointer}
 .gticks.read{color:#53bdeb}
 .gbubble.deleted{opacity:.75}
 .gbubble.me{cursor:default}
+
+/* google mode: voice messages */
+#gsend-rec,.gsend.rec{background:#dc3545}
+.gsend.rec svg{animation:gpulse 1s infinite}
+@keyframes gpulse{50%{opacity:.4}}
+.gaudio{display:flex;align-items:center;gap:8px;min-width:200px}
+.gaudio audio{height:36px;max-width:210px;flex:1}
+.gplay{display:none}
+.gdur{font-size:12px;color:#667781}

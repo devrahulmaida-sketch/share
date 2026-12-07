@@ -169,13 +169,31 @@ async function renderHome() {
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
   $("#gMenuBtn").onclick = () => $("#gMenu").hidden = !$("#gMenu").hidden;
-  $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; toast(`${S.user.displayName} · ${S.user.email}`); };
+  $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
   $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
   $("#gSearchInput").oninput = e => {
     const q = e.target.value.toLowerCase();
     document.querySelectorAll(".gchatrow").forEach(r => r.style.display = r.textContent.toLowerCase().includes(q) ? "" : "none");
   };
   document.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
+}
+
+function renderProfile() {
+  S.screen = "profile";
+  const u = S.user;
+  const letter = (u.displayName || u.email || "?")[0].toUpperCase();
+  const av = u.photoURL ? `<img class="gprofilephoto" src="${esc(u.photoURL)}" alt="photo" />` : `<span class="gprofilephoto" style="background:#00a884;color:#fff;display:flex;align-items:center;justify-content:center;font-size:56px;font-weight:600">${esc(letter)}</span>`;
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Profile</b></header>
+    <div class="gprofile">
+      ${av}
+      <label>Name</label><p>${esc(u.displayName || "—")}</p>
+      <label>Gmail</label><p>${esc(u.email || "")}</p>
+      <p class="muted">🔒 Tumhare messages end-to-end encrypted hain. Ye Gmail hi tumhari Rahul Share ID hai.</p>
+    </div>
+  </div>`;
+  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
 }
 
 async function loadContacts() {
@@ -316,9 +334,11 @@ function renderChat() {
   <div class="gpage gchatpage">
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${avatarHtml(p, 38)}
-      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></header>
+      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button></header>
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
+    <div class="gdmsearch" id="gDmSearch" hidden><input id="gDmSearchInput" placeholder="Chat mein search…" autocomplete="off" /><span class="gdmcount" id="gDmCount"></span><button class="gicon dark" id="gDmPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="gicon dark" id="gDmNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
     <main class="gmsgs" id="gMsgs"></main>
+    <div class="greplybar" id="gReplyBar" hidden><span class="greplyinfo"><b id="gReplyName"></b><span id="gReplyText"></span></span><button class="gicon dark" id="gReplyCancel" aria-label="Cancel reply"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <footer class="gcomposer">
       <button class="gicon dark" id="gEmoji" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 14a5.2 5.2 0 007 0"/></svg></button>
       <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
@@ -326,6 +346,7 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReply">Reply</button><button id="gCtxDelete">Delete</button></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <input id="gPhoto" type="file" accept="image/*" hidden />
   </div>`;
@@ -365,6 +386,41 @@ function renderChat() {
   });
   $("#gAttach").onclick = () => $("#gPhoto").click();
   $("#gPhoto").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
+  const dmBar = $("#gDmSearch"), dmInp = $("#gDmSearchInput");
+  S.dmIdx = -1;
+  const dmApply = () => {
+    const q = dmInp.value.trim().toLowerCase();
+    const bubbles = [...document.querySelectorAll("#gMsgs .gbubble")];
+    S.dmMatches = [];
+    bubbles.forEach(b => { b.classList.remove("hl", "hlcur"); if (q && b.textContent.toLowerCase().includes(q)) { b.classList.add("hl"); S.dmMatches.push(b); } });
+    $("#gDmCount").textContent = q ? (S.dmMatches.length ? S.dmMatches.length + " mila" : "0 mila") : "";
+    S.dmIdx = -1;
+  };
+  S.dmApply = dmApply;
+  const dmJump = d => {
+    if (!S.dmMatches || !S.dmMatches.length) return;
+    S.dmIdx = (S.dmIdx + d + S.dmMatches.length) % S.dmMatches.length;
+    S.dmMatches.forEach(b => b.classList.remove("hlcur"));
+    const b = S.dmMatches[S.dmIdx];
+    b.classList.add("hlcur");
+    b.scrollIntoView({ block: "center" });
+  };
+  $("#gDmSearchBtn").onclick = () => { dmBar.hidden = !dmBar.hidden; if (!dmBar.hidden) { dmInp.focus(); } else { dmInp.value = ""; dmApply(); } };
+  dmInp.addEventListener("input", dmApply);
+  dmInp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); dmJump(1); } });
+  $("#gDmNext").onclick = () => dmJump(1);
+  $("#gDmPrev").onclick = () => dmJump(-1);
+  const clearReply = () => { S.reply = null; $("#gReplyBar").hidden = true; };
+  $("#gReplyCancel").onclick = clearReply;
+  S.clearReply = clearReply;
+  S.setReply = x => {
+    const t = x.m ? (x.m.kind === "image" ? "📷 Photo" : x.m.kind === "audio" ? "🎤 Voice message" : (x.m.text || "").slice(0, 90)) : "";
+    S.reply = { name: x.from === S.user.uid ? "Tum" : (S.openChat.peer.name || "Dost"), t };
+    $("#gReplyName").textContent = S.reply.name;
+    $("#gReplyText").textContent = t;
+    $("#gReplyBar").hidden = false;
+    $("#gInput").focus();
+  };
   renderBubbles();
 }
 
@@ -384,15 +440,44 @@ function renderBubbles() {
     }
     return sep + `
     <div class="gbubble ${mine ? "me" : "them"}" data-mid="${x.id}" data-ts="${x.ts}">
+      ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${esc(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
   el.scrollTop = el.scrollHeight;
-  el.querySelectorAll(".gbubble.me[data-mid]").forEach(b => {
-    b.oncontextmenu = e => { e.preventDefault(); deleteMsg(b.dataset.mid, +b.dataset.ts); };
+  if (S.dmApply && $("#gDmSearch") && !$("#gDmSearch").hidden && $("#gDmSearchInput").value.trim()) S.dmApply();
+  const ctx = $("#gCtxMenu");
+  const openCtx = (b, x, y) => {
+    const m = S.msgs.find(mm => mm.id === b.dataset.mid);
+    if (!m) return;
+    ctx.dataset.mid = b.dataset.mid;
+    ctx.dataset.ts = b.dataset.ts;
+    const mine2 = m.from === S.user.uid;
+    $("#gCtxDelete").hidden = !mine2 || m.deleted;
+    $("#gCtxReply").hidden = m.deleted;
+    ctx.hidden = false;
+    const pw = ctx.offsetWidth, ph = ctx.offsetHeight;
+    const page = b.closest(".gpage").getBoundingClientRect();
+    const cx = Math.min(Math.max(x - page.left, 8), Math.max(8, page.width - pw - 8));
+    const cy = Math.min(Math.max(y - page.top, 8), Math.max(8, page.height - ph - 8));
+    ctx.style.left = cx + "px";
+    ctx.style.top = cy + "px";
+  };
+  if (!S.ctxHooked) {
+    S.ctxHooked = true;
+    document.addEventListener("click", e => { const c = $("#gCtxMenu"); if (c && !c.hidden && !e.target.closest("#gCtxMenu")) c.hidden = true; });
+  }
+  $("#gCtxReply").onclick = () => {
+    const m = S.msgs.find(mm => mm.id === ctx.dataset.mid);
+    ctx.hidden = true;
+    if (m && S.setReply) S.setReply(m);
+  };
+  $("#gCtxDelete").onclick = () => { ctx.hidden = true; deleteMsg(ctx.dataset.mid, +ctx.dataset.ts); };
+  el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
+    b.oncontextmenu = e => { e.preventDefault(); openCtx(b, e.clientX, e.clientY); };
     let hold = null;
-    b.addEventListener("touchstart", () => { hold = setTimeout(() => deleteMsg(b.dataset.mid, +b.dataset.ts), 600); }, { passive: true });
+    b.addEventListener("touchstart", e => { const t = e.touches[0]; hold = setTimeout(() => openCtx(b, t.clientX, t.clientY), 600); }, { passive: true });
     b.addEventListener("touchend", () => clearTimeout(hold));
     b.addEventListener("touchmove", () => clearTimeout(hold));
   });
@@ -465,6 +550,7 @@ async function sendImage(file) {
 
 async function sendPayload(obj) {
   const { cid, peerUid, peer } = S.openChat;
+  if (S.reply) { obj.r = { n: S.reply.name, t: S.reply.t }; if (S.clearReply) S.clearReply(); }
   if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
   const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
   const { iv, ct } = await encMsg(key, obj);

@@ -239,3 +239,61 @@ button.avatar{cursor:pointer}
 .toast{animation:fadeUp .25s both}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 .composer.recording:not(.locked) .livewf{display:none}.slidecancel{flex:1;text-align:center}
+
+/* ============ GOOGLE MODE (WhatsApp style) ============ */
+.btn.google{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:12px;border:1px solid #dadce0;border-radius:8px;background:#fff;color:#1f1f1f;font-weight:600;font-size:15px;cursor:pointer}
+.btn.google:hover{background:#f7f8f8}
+.btn.google .glogo{width:20px;height:20px}
+.gapp{position:fixed;inset:0;background:#efeae2;z-index:60;display:flex;flex-direction:column}
+.gpage{display:flex;flex-direction:column;height:100%;max-width:640px;margin:0 auto;width:100%;background:#efeae2}
+.ghead{display:flex;align-items:center;gap:8px;background:#008069;color:#fff;padding:10px 12px;min-height:56px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.gtitle{flex:1;font-size:20px;font-weight:700;letter-spacing:.2px}
+.gicon{background:none;border:0;color:#fff;padding:6px;cursor:pointer;border-radius:50%}
+.gicon svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round}
+.gicon svg.fill{fill:#fff;stroke:none}
+.gicon.dark svg{stroke:#54656f}
+.gheadtext{display:flex;flex-direction:column;align-items:flex-start;flex:1;color:#fff;line-height:1.2}
+.gheadtext b{font-size:16px}
+.gheadtext small{font-size:12px;opacity:.85}
+.gmenupop{position:absolute;top:52px;right:8px;background:#fff;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.2);z-index:70;display:flex;flex-direction:column;min-width:160px;overflow:hidden}
+.gmenupop button{padding:12px 16px;background:none;border:0;text-align:left;font-size:15px;cursor:pointer;color:#111}
+.gmenupop button:hover{background:#f0f2f5}
+.gsearch{padding:6px 10px;background:#f0f2f5}
+.gsearch input{width:100%;padding:9px 14px;border:0;border-radius:20px;background:#fff;font-size:15px;outline:none}
+.gchatlist{flex:1;overflow-y:auto;background:#fff}
+.gchatrow{display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;border:0;background:none;cursor:pointer;text-align:left;border-bottom:1px solid #f0f2f5}
+.gchatrow:hover{background:#f5f6f6}
+.gav{border-radius:50%;object-fit:cover;flex-shrink:0}
+.gav-letter{display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:600;border-radius:50%}
+.grow-main{flex:1;min-width:0}
+.grow-top{display:flex;justify-content:space-between;align-items:baseline}
+.grow-top b{font-size:16px;color:#111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gtime{font-size:12px;color:#667781;flex-shrink:0;margin-left:8px}
+.gtime.new{color:#00a884;font-weight:600}
+.grow-sub{display:flex;justify-content:space-between;align-items:center;margin-top:2px}
+.gprev{font-size:13.5px;color:#667781;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
+.gunread{background:#00a884;color:#fff;font-size:11px;min-width:20px;height:20px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.gsechead{padding:8px 14px;font-size:13px;color:#008069;font-weight:600;background:#f0f2f5}
+.ginvite{font-size:11px;color:#667781;border:1px solid #d1d7db;border-radius:10px;padding:2px 8px;flex-shrink:0}
+.gempty{padding:48px 24px;text-align:center;color:#54656f}
+.gempty p{margin:6px 0;font-size:15px}
+.gfab{position:absolute;right:18px;bottom:22px;width:56px;height:56px;border-radius:16px;border:0;background:#00a884;box-shadow:0 4px 10px rgba(0,0,0,.3);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.gfab svg{width:26px;height:26px;fill:#fff}
+.gmanual{display:flex;gap:8px;padding:10px 12px;background:#fff;border-bottom:1px solid #f0f2f5}
+.gmanual input{flex:1;padding:10px 14px;border:1px solid #d1d7db;border-radius:20px;font-size:14px;outline:none}
+.gbtn{background:#00a884;color:#fff;border:0;border-radius:20px;padding:0 18px;font-weight:600;cursor:pointer}
+.gchatpage{background:#efeae2}
+.gencnote{background:#fdf3c6;color:#54656f;font-size:12.5px;text-align:center;padding:8px 16px;margin:10px 14px;border-radius:8px}
+.gmsgs{flex:1;overflow-y:auto;padding:8px 12px;display:flex;flex-direction:column;gap:4px}
+.gbubble{max-width:78%;padding:7px 9px 5px;border-radius:8px;font-size:15px;color:#111;position:relative;box-shadow:0 1px 1px rgba(0,0,0,.12);display:flex;flex-direction:column}
+.gbubble.me{align-self:flex-end;background:#d9fdd3;border-top-right-radius:0}
+.gbubble.them{align-self:flex-start;background:#fff;border-top-left-radius:0}
+.gbubble span{word-break:break-word;white-space:pre-wrap}
+.gmsgimg{max-width:100%;border-radius:6px;display:block}
+.gmeta{font-size:11px;color:#667781;align-self:flex-end;margin-top:2px}
+.gcomposer{display:flex;align-items:flex-end;gap:6px;padding:8px 10px;background:#f0f2f5}
+.gcomposer textarea{flex:1;border:0;border-radius:22px;padding:11px 16px;font-size:15.5px;resize:none;outline:none;max-height:110px;background:#fff;font-family:inherit}
+.gsend{width:46px;height:46px;border-radius:50%;border:0;background:#00a884;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.gsend svg{width:22px;height:22px;fill:#fff;margin-left:2px}
+#gtoast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%) translateY(20px);background:#111;color:#fff;padding:10px 18px;border-radius:20px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:100;max-width:80%;text-align:center}
+#gtoast.on{opacity:.92;transform:translateX(-50%) translateY(0)}

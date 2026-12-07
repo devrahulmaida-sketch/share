@@ -87,13 +87,14 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="sheet" id="sheetInfo" hidden>
   <div class="sheethead"><button class="icon dark" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><b>Room info</b></div>
-  <div class="infotop"><div class="avatar xl" id="infoAvatar">#</div><h2 id="infoCode">Room 000</h2><p class="muted" id="infoRoute">-</p></div>
+  <div class="infotop"><button class="avatar xl" id="infoAvatar" aria-label="Room photo">#</button><h2 id="infoCode">Room 000</h2><p class="muted" id="infoRoute">-</p><div class="btnrow"><button class="btn" id="roomPhoto">Room photo badlo</button><button class="btn" id="roomPhotoDel" hidden>Photo hatao</button></div></div>
+  <label class="field"><span>Room ka naam</span><input id="roomNameInput" maxlength="30" placeholder="Room naam" /></label>
   <div class="sheetsec"><b>Room code</b><div class="codebig" id="infoBig">000</div><button class="btn" id="infoCopy">Invite link copy karo</button></div>
   <div class="sheetsec"><b id="infoCount">Devices</b><div id="infoList"></div></div>
 </aside>
 <aside class="sheet" id="sheetProfile" hidden>
   <div class="sheethead"><button class="icon dark" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><b>Profile</b></div>
-  <div class="infotop"><button class="avatar xl" id="profAvatar"></button><p class="muted tiny">Avatar pe tap karke rang badlo</p></div>
+  <div class="infotop"><button class="avatar xl" id="profAvatar" aria-label="Profile photo"></button><div class="btnrow"><button class="btn" id="profPhoto">Photo badlo</button><button class="btn" id="profColor">Rang badlo</button><button class="btn" id="profPhotoDel" hidden>Photo hatao</button></div></div>
   <label class="field"><span>Naam</span><input id="profName" maxlength="20" /></label>
   <label class="field"><span>About</span><input id="profAbout" maxlength="60" /></label>
 </aside>
@@ -106,13 +107,57 @@
   <p class="tiny muted pad">Rahul Share ek hi device pe chat save nahi karta. Page band hone par chat chali jaati hai. Files seedha devices ke beech jaati hain.</p>
 </aside>
 
+<!-- camera -->
+<div class="camera" id="camera" hidden>
+  <video id="camVideo" autoplay playsinline muted></video>
+  <div class="camctl">
+    <button class="icon" id="camClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+    <button class="shutter" id="camShot" aria-label="Photo kheencho"><i></i></button>
+    <button class="icon" id="camFlip" aria-label="Camera badlo"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0114-3l2 2M20 15a8 8 0 01-14 3l-2-2M20 4v4h-4M4 20v-4h4"/></svg></button>
+  </div>
+</div>
+<!-- photo editor -->
+<div class="editor" id="editor" hidden>
+  <div class="edtop">
+    <button class="icon" id="edClose" aria-label="Cancel"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+    <span class="edcount tiny" id="edCount"></span>
+    <button class="edtxt" id="edUndo">Undo</button>
+    <button class="edtxt" id="edOrig">Original</button>
+  </div>
+  <div class="edstage" id="edStage"><canvas id="edCanvas"></canvas></div>
+  <div class="edpanel">
+    <div class="edp" id="pFilter"><div class="filters" id="filterStrip"></div></div>
+    <div class="edp" id="pAdjust" hidden>
+      <label class="sl"><span>Brightness</span><input type="range" id="slBr" min="-60" max="60" value="0" /></label>
+      <label class="sl"><span>Contrast</span><input type="range" id="slCo" min="-60" max="60" value="0" /></label>
+      <label class="sl"><span>Saturation</span><input type="range" id="slSa" min="-100" max="100" value="0" /></label>
+    </div>
+    <div class="edp" id="pCrop" hidden>
+      <div class="chips" id="cropChips"><button data-r="0" class="on">Free</button><button data-r="1">1:1</button><button data-r="1.3333">4:3</button><button data-r="0.75">3:4</button><button data-r="1.7778">16:9</button><button data-r="0.5625">9:16</button></div>
+      <div class="chips"><button id="edRotL">Rotate left</button><button id="edRotR">Rotate right</button><button id="edFlip">Flip</button></div>
+      <label class="sl"><span>Zoom (drag photo to move)</span><input type="range" id="slZoom" min="100" max="300" value="100" /></label>
+    </div>
+    <div class="edp" id="pDraw" hidden><div class="swatches" data-for="draw"></div><p class="tiny muted">Photo pe ungli se draw karo</p></div>
+    <div class="edp" id="pText" hidden>
+      <div class="textrow"><input id="edTextIn" maxlength="60" placeholder="Text likho" /><button class="btn primary" id="edTextAdd">Add</button></div>
+      <div class="swatches" data-for="text"></div><p class="tiny muted">Text ko drag karke hilao</p>
+    </div>
+    <div class="edtabs" id="edTabs"><button data-tab="Filter" class="on">Filter</button><button data-tab="Adjust">Adjust</button><button data-tab="Crop">Crop</button><button data-tab="Draw">Draw</button><button data-tab="Text">Text</button></div>
+    <div class="edbar"><input id="edCaption" placeholder="Caption jodo…" maxlength="200" autocomplete="off" /><button class="sendfab" id="edSend" aria-label="Send"><svg viewBox="0 0 24 24" class="fill" style="display:block"><path d="M3 20.5V3.5L21.5 12z"/></svg></button></div>
+  </div>
+</div>
+<div class="menu mediamenu" id="mediaMenu" hidden>
+  <button data-m="save">Save to gallery</button>
+  <button data-m="view">View in gallery</button>
+</div>
+<input id="fDp" type="file" accept="image/*" hidden />
 <input id="fDoc" type="file" multiple hidden />
 <input id="fMedia" type="file" accept="image/*,video/*" multiple hidden />
 <input id="fCam" type="file" accept="image/*,video/*" capture="environment" hidden />
 <input id="fAudio" type="file" accept="audio/*" multiple hidden />
 <input id="fGif" type="file" accept="image/gif,image/webp" multiple hidden />
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<div class="viewer" id="viewer" hidden><button class="icon" id="viewerClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button><div id="viewerBody"></div></div>
+<div class="viewer" id="viewer" hidden><button class="icon" id="viewerClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button><div id="viewerBody"></div><button class="btn primary viewersave" id="viewerSave">Save to gallery</button></div>
 </div>
 <script src="/app.js" type="module"></script>
 </body>

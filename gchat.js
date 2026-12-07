@@ -248,7 +248,11 @@ function updatePeerStatus() {
   const el = $("#gPeerStatus");
   if (!el || !S.openChat) return;
   const t = S.chatLive && S.chatLive.typing && S.chatLive.typing[S.openChat.peerUid];
-  if (t && Date.now() - t.toMillis() < 6000) { el.textContent = "typing…"; el.classList.add("typing"); return; }
+  if (t && Date.now() - t.toMillis() < 6000) {
+    el.textContent = "typing…"; el.classList.add("typing");
+    clearTimeout(S.typingTimer); S.typingTimer = setTimeout(updatePeerStatus, 6200);
+    return;
+  }
   el.classList.remove("typing");
   const la = S.peerLive && S.peerLive.lastActive;
   if (la && Date.now() - la.toMillis() < 45000) el.textContent = "online";

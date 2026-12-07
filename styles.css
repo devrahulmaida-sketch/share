@@ -367,3 +367,7 @@ button.avatar{cursor:pointer}
 .gscrolldown svg{width:20px;height:20px;fill:#54656f}
 
 .gbubble{transition:transform .15s ease}
+
+.gtyping{color:#00a884;font-weight:500}
+.gunreaddiv{display:flex;justify-content:center;margin:6px 0}
+.gunreaddiv span{background:#dcf1f8;color:#54656f;font-size:12.5px;padding:4px 12px;border-radius:8px;box-shadow:0 1px 1px rgba(11,20,26,.08)}

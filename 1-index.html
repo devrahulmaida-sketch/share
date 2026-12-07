@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>beamshare — 3-digit code, direct device-to-device transfer</title>
+<meta name="description" content="Room banao, 3-digit code share karo — files seedha device se device jaati hain, cloud ke bina. LAN pe disk speed." />
+<meta name="theme-color" content="#070b0f" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="aurora a"></div><div class="aurora b"></div>
+
+<main class="wrap">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 3 4 14h6l-1 7 9-11h-6l1-7z"/>
+        </svg>
+      </span>
+      <span class="brandtext">beam<b>share</b></span>
+    </div>
+    <div class="netpill" id="netpill"><i></i><span>signalling</span></div>
+  </header>
+
+  <!-- ============================ LOBBY ============================ -->
+  <section id="lobby" class="lobby">
+    <div class="card hero">
+      <p class="eyebrow">peer-to-peer · koi upload nahi · koi cloud nahi</p>
+      <h1>3-digit code. Bas.<br /><span class="grad">File seedha device se device.</span></h1>
+      <p class="muted">Dono devices ek hi Wi-Fi pe hon to speed aapke router ki limit tak — usually <b>40–100 MB/s</b>. File kahin store nahi hoti.</p>
+
+      <div class="cta">
+        <button class="btn primary xl" id="createBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          Room banao
+        </button>
+      </div>
+
+      <div class="divider"><span>ya code se join karo</span></div>
+
+      <div class="joinrow">
+        <div class="codeinputs" id="codeinputs">
+          <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 1" />
+          <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 2" />
+          <input inputmode="numeric" maxlength="1" pattern="[0-9]" aria-label="digit 3" />
+        </div>
+        <button class="btn primary" id="joinBtn" disabled>Join →</button>
+      </div>
+      <p class="hint" id="lobbyHint">Doosre device pe beamshare kholo, wahi 3 digit daalo.</p>
+    </div>
+
+    <div class="grid3">
+      <div class="mini card"><span class="mi">⚡</span><b>Direct</b><p>WebRTC DataChannel — bytes sirf do devices ke beech.</p></div>
+      <div class="mini card"><span class="mi">🔒</span><b>Private</b><p>DTLS encrypted by default. Server sirf handshake karata hai.</p></div>
+      <div class="mini card"><span class="mi">♾️</span><b>No size limit</b><p>Cloud quota nahi. Jitni badi file, utni hi speed.</p></div>
+    </div>
+  </section>
+
+  <!-- ============================= ROOM ============================= -->
+  <section id="room" hidden>
+    <div class="card roomcard">
+      <div class="roomhead">
+        <div>
+          <p class="eyebrow">room code</p>
+          <div class="bigcode" id="bigcode" title="Tap to copy">000</div>
+        </div>
+        <div class="statechip" id="statechip"><i></i><span>waiting…</span></div>
+      </div>
+
+      <div class="peerbar" id="peerbar">
+        <div class="peer me"><span class="dot"></span>You</div>
+        <div class="wire" id="wire"><i></i></div>
+        <div class="peer them"><span class="dot"></span><span id="peername">Peer</span></div>
+      </div>
+      <p class="hint center" id="roomHint">Doosre device pe ye code daalo — connect hote hi transfer shuru kar sakte ho.</p>
+
+      <div class="dz small" id="dropzone" tabindex="0" role="button" aria-label="Files choose karo">
+        <span class="dzico">⬆️</span>
+        <b>Files drop karo</b>
+        <span class="muted small" id="dzsub">ya click karke choose karo · multiple allowed</span>
+      </div>
+      <input id="picker" type="file" multiple hidden />
+
+      <div class="qbtns">
+        <button class="btn" id="copyCode">🔗 Code copy</button>
+        <button class="btn" id="leaveBtn">✕ Leave room</button>
+      </div>
+    </div>
+
+    <div class="card" id="xfersCard" hidden>
+      <div class="row between"><h2>Transfers</h2><span class="muted small" id="totalSpeed"></span></div>
+      <div id="xfers" class="xfers"></div>
+    </div>
+
+    <div class="card" id="recvCard" hidden>
+      <div class="row between"><h2>Received</h2><span class="muted small" id="recvCount"></span></div>
+      <div id="recv" class="recv"></div>
+    </div>
+
+    <div class="card tipsmini">
+      <b>Speed tip</b>
+      <p class="muted small">Dono device same Wi-Fi / same router pe rakho. Mobile hotspot bhi chalega — 2.4 GHz se 5 GHz zyada tez. Agar "connecting" pe atka hai to firewall ya browser (Safari purana) rok sakta hai; Chrome/Edge best hai.</p>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>beamshare · <span id="roleTag">p2p file transfer</span></span>
+    <span id="verpill">v1</span>
+  </footer>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

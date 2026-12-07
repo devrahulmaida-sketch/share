@@ -14,6 +14,7 @@ const HIGH_WATER = 12 * 1024 * 1024;   // cap is 16 MB, keep 4 MB headroom
 const LOW_WATER = 3 * 1024 * 1024;
 const SAFE_MSG = 64 * 1024;                     // fallback SCTP max message size
 
+const RELAY_ONLY = /[?&]relay=1/.test(location.search);
 const S = {
   ws: null,
   role: null,          // 'host' | 'guest'
@@ -92,13 +93,16 @@ const DEFAULT_ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:openrelay.metered.ca:80' },
-  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
 ];
+/* Free TURN relay (Metered free trial, 500 MB) used only when a direct connection is impossible. */
+const TURN_USER = 'a43ed79cbff9e802977b70ef', TURN_PASS = 'RCPsJIDUBZT6C9g3';
+for (const u of ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'])
+  DEFAULT_ICE.push({ urls: u, username: TURN_USER, credential: TURN_PASS });
+S.hasTurn = true;
+S.turnReady = Promise.resolve();
 S.iceServers = DEFAULT_ICE;
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function makeSignal() {
   const me = uid() + uid();
   const topic = (c) => `${NTFY}/beamshare-rm-${c}`;
@@ -110,7 +114,15 @@ function makeSignal() {
   const emit = (o) => setTimeout(() => sig.onmessage && sig.onmessage({ data: JSON.stringify(o) }), 0);
   const pub = (c, o) => {
     const body = JSON.stringify({ ...o, from: me });
-    queue = queue.then(() => fetch(topic(c), { method: 'POST', body }).catch(() => {}));
+    queue = queue.then(async () => {
+      for (let i = 0; i < 6; i++) {
+        try {
+          const r = await fetch(topic(c), { method: 'POST', body });
+          if (r.ok) return;
+          await wait(r.status === 429 ? 2500 + i * 2000 : 800 * (i + 1));
+        } catch { await wait(800 * (i + 1)); }
+      }
+    });
     return queue;
   };
   const open = (c, since, onm) => {
@@ -125,7 +137,6 @@ function makeSignal() {
     return e;
   };
   const stop = () => { clearInterval(hb); hb = null; if (es) es.close(); es = null; code = null; live = false; known.clear(); alive.clear(); };
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const ensure = (id) => { if (known.has(id)) return false; known.add(id); emit({ t: 'peer', id, initiator: me < id }); return true; };
 
   function onMsg(m) {
@@ -204,7 +215,7 @@ function connectWS() {
         enterRoom(m.code, 'guest');
         break;
       case 'peer':
-        startPeer(m.id, m.initiator);
+        Promise.race([S.turnReady, wait(3000)]).then(() => startPeer(m.id, m.initiator));
         toast('Naya device mil gaya — connecting…', 'info');
         break;
       case 'sig':
@@ -279,7 +290,7 @@ $('#leaveBtn').addEventListener('click', () => {
 }
 
 /* --------------------------------------------------------------- WebRTC */
-function setPeerState(state) {
+function setPeerState(state, text) {
   const chip = $('#statechip');
   const wire = $('#wire');
   const them = $('.peer.them');
@@ -293,11 +304,17 @@ function setPeerState(state) {
     $('#roomHint').textContent = 'Doosre device pe ye code daalo — connect hote hi transfer shuru kar sakte ho.';
   } else if (state === 'connecting') {
     chip.classList.add('wait');
-    chip.querySelector('span').textContent = 'connecting…';
+    chip.querySelector('span').textContent = text || 'connecting…';
     them.classList.remove('on');
+  } else if (state === 'failed') {
+    chip.classList.add('wait');
+    chip.querySelector('span').textContent = text || 'connect nahi hua';
+    them.classList.remove('on');
+    $('#roomHint').textContent = text || '';
   } else if (state === 'live') {
     chip.classList.add('live');
-    chip.querySelector('span').textContent = 'connected · p2p';
+    const rt = [...S.peers.values()].some((p) => p.ready && p.route === 'relay');
+    chip.querySelector('span').textContent = rt ? 'connected · relay' : 'connected · p2p';
     wire.classList.add('live');
     them.classList.add('on');
     $('#dzsub').textContent = 'ya click karke choose karo · multiple allowed';
@@ -313,24 +330,43 @@ function refreshState() {
   const n = liveCount();
   S.connected = n > 0;
   if (n > 0) setPeerState('live');
+  else if (S.peers.size && [...S.peers.values()].every((p) => p.failed)) { /* keep failure text */ }
   else setPeerState(S.peers.size ? 'connecting' : 'waiting');
   $('#peername').textContent = n > 1 ? `${n} devices` : 'Peer';
 }
 
+async function routeOf(pc) {
+  try {
+    const stats = await pc.getStats();
+    let pair; const cands = {};
+    stats.forEach((r) => { if (r.type === 'local-candidate') cands[r.id] = r; if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+    const l = pair && cands[pair.localCandidateId];
+    return l ? (l.candidateType === 'relay' ? 'relay' : 'direct') : 'direct';
+  } catch { return 'direct'; }
+}
+
 function startPeer(id, initiator) {
   if (S.peers.has(id)) return S.peers.get(id);
-  const pc = new RTCPeerConnection({ iceServers: S.iceServers, bundlePolicy: 'max-bundle' });
+  const pc = new RTCPeerConnection({ iceServers: S.iceServers, bundlePolicy: 'max-bundle', iceTransportPolicy: RELAY_ONLY ? 'relay' : 'all' });
   const P = { id, pc, ctrl: null, ready: false, short: id.slice(0, 4) };
   S.peers.set(id, P);
   setPeerState('connecting');
 
-  pc.onicecandidate = (e) => { if (e.candidate) sendSig(id, { candidate: e.candidate }); };
-  pc.onconnectionstatechange = () => {
+  pc.oniceconnectionstatechange = () => {
+    const st = pc.iceConnectionState;
+    if (!P.ready && ['checking', 'new'].includes(st)) setPeerState('connecting', 'connecting… (network check ho raha hai)');
+    if (st === 'failed') peerFailed(P);
+  };
+  pc.onconnectionstatechange = async () => {
     const st = pc.connectionState;
     if (st === 'connected') {
-      toast('Connected — ab file bhejo 🚀');
-    } else if (['failed', 'closed'].includes(st)) {
-      if (st === 'failed') toast('Ek device se connection fail', 'bad');
+      clearTimeout(P.timer);
+      P.route = await routeOf(pc);
+      toast(P.route === 'relay' ? 'Connected (relay) 🚀' : 'Connected — ab file bhejo 🚀');
+      refreshState();
+    } else if (st === 'failed') {
+      peerFailed(P);
+    } else if (st === 'closed') {
       dropPeer(id);
     }
   };
@@ -340,9 +376,31 @@ function startPeer(id, initiator) {
   };
   if (initiator) {
     attachCtrl(P, pc.createDataChannel('ctrl', { ordered: true }));
-    pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => sendSig(id, { sdp: pc.localDescription }));
+    pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => gathered(pc)).then(() => sendSig(id, { sdp: pc.localDescription }));
   }
+  P.timer = setTimeout(() => { if (!P.ready) peerFailed(P); }, 25000);
   return P;
+}
+
+/* wait for ICE gathering to finish (non-trickle: one SDP with all candidates, so nothing is lost
+   or rate limited on the signalling relay). Capped so a slow TURN never blocks pairing. */
+function gathered(pc) {
+  return new Promise((res) => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(done, 5000);
+    function done() { clearTimeout(t); pc.removeEventListener('icegatheringstatechange', chk); res(); }
+    function chk() { if (pc.iceGatheringState === 'complete') done(); }
+    pc.addEventListener('icegatheringstatechange', chk);
+  });
+}
+
+function peerFailed(P) {
+  if (!S.peers.has(P.id) || P.ready) return;
+  const msg = S.hasTurn
+    ? 'Connect nahi ho paya. Dono devices pe page reload karke dobara try karo.'
+    : 'Connect nahi ho paya (network seedha connection nahi hone deta). Dono devices ko ek hi wifi pe try karo ya reload karo.';
+  P.failed = true;
+  setPeerState('failed', msg);
 }
 
 async function onSignal(from, data) {
@@ -354,11 +412,13 @@ async function onSignal(from, data) {
       if (data.sdp.type === 'offer') {
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
+        await gathered(pc);
         sendSig(from, { sdp: pc.localDescription });
       }
     } else if (data.candidate) {
       await pc.addIceCandidate(data.candidate).catch(() => {});
     }
+    if (data.sdp) P.gotSdp = true;
   } catch (e) { console.warn('signal', e); }
 }
 
@@ -381,7 +441,7 @@ function teardownPeer() {
 function attachCtrl(P, ch) {
   P.ctrl = ch;
   ch.binaryType = 'arraybuffer';
-  ch.onopen = () => { P.ready = true; refreshState(); flushQueue(); };
+  ch.onopen = () => { P.ready = true; P.failed = false; clearTimeout(P.timer); refreshState(); flushQueue(); };
   ch.onclose = () => { P.ready = false; refreshState(); };
   if (ch.readyState === 'open') { P.ready = true; refreshState(); flushQueue(); }
   ch.onmessage = (ev) => {

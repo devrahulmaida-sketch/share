@@ -156,11 +156,12 @@ async function renderHome() {
     const cid = chatIdFor(c.members[0], c.members[1]);
     const { peer, preview } = await previewOf(c);
     const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
+    const peerTy = c.typing && c.typing[peerUid2] && c.typing[peerUid2].toMillis && (Date.now() - c.typing[peerUid2].toMillis() < 6000);
     const unreadN = (S.unread && S.unread[cid]) || 0;
     const unread = unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
     const peerUid2 = c.members.find(u => u !== S.user.uid);
     const peerReadMs = (c.readBy && c.readBy[peerUid2] && c.readBy[peerUid2].toMillis()) || 0;
-    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
+    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, typing: !!peerTy, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }
   rows.sort((a, b) => { const ap = (S.pinned || []).includes(a.cid) ? 1 : 0, bp = (S.pinned || []).includes(b.cid) ? 1 : 0; return bp - ap || b.lastMs - a.lastMs; });
   const archSet = new Set(S.archived || []);
@@ -184,7 +185,7 @@ async function renderHome() {
         <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
-          <span class="grow-sub"><span class="gprev">${r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : ""}${esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
+          <span class="grow-sub"><span class="gprev">${r.typing ? '<span class="gtyping">typing…</span>' : (r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : "") + esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
@@ -384,6 +385,7 @@ async function openChat(peerUid) {
   const peer = await peerOf(peerUid);
   const cid = chatIdFor(S.user.uid, peerUid);
   S.openChat = { cid, peerUid, peer };
+  S.unreadFrom = readTs(cid);
   markRead(cid);
   renderChat();
   const cref = doc(db, "chats", cid);
@@ -534,6 +536,7 @@ function renderChat() {
 }
 
 function renderBubbles() {
+  S._dividerShown = false;
   const el = $("#gMsgs");
   if (!el || !S.openChat) return;
   let lastDay = "";
@@ -543,6 +546,10 @@ function renderBubbles() {
     const sep = day !== lastDay ? `<div class="gday"><span>${fmtDayLabel(x.ts)}</span></div>` : "";
     lastDay = day;
     const mine = x.from === S.user.uid;
+    if (!S._dividerShown && S.unreadFrom && x.ts > S.unreadFrom && !mine && x.ts > 60000) {
+      sep += `<div class="gunreaddiv"><span>Naye messages</span></div>`;
+      S._dividerShown = true;
+    }
     const ticks = mine ? (x.ts <= peerReadMs ? ' <span class="gticks read">✓✓</span>' : ' <span class="gticks">✓</span>') : "";
     if (x.deleted) {
       return sep + `<div class="gbubble deleted ${mine ? "me" : "them"}"><span class="muted">🚫 Ye message delete kar diya gaya</span><span class="gmeta">${fmtTime(x.ts)}</span></div>`;

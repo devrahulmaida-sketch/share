@@ -111,7 +111,7 @@ function fmtDayLabel(ts) {
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
 function readTs(cid) { return +(localStorage.getItem("gchat_read_" + cid) || 0); }
-function markRead(cid) { localStorage.setItem("gchat_read_" + cid, String(Date.now())); }
+function markRead(cid, ts) { const t = ts || Date.now(); if (t > readTs(cid)) localStorage.setItem("gchat_read_" + cid, String(t)); }
 
 async function peerOf(uid) {
   if (S.peers[uid]) return S.peers[uid];
@@ -386,7 +386,6 @@ async function openChat(peerUid) {
   const cid = chatIdFor(S.user.uid, peerUid);
   S.openChat = { cid, peerUid, peer };
   S.unreadFrom = readTs(cid);
-  markRead(cid);
   renderChat();
   const cref = doc(db, "chats", cid);
   const csnap = await getDoc(cref);
@@ -418,8 +417,8 @@ async function openChat(peerUid) {
     }
     S.msgs = out;
     renderBubbles();
-    markRead(cid);
     const lastM = out[out.length - 1];
+    if (lastM) markRead(cid, lastM.ts);
     if (lastM && lastM.from !== S.user.uid) {
       const rb = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.user.uid];
       if (!rb || rb.toMillis() < lastM.ts) {

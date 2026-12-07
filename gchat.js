@@ -161,6 +161,7 @@ async function renderHome() {
       <button class="gicon" id="gMenuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" class="fill"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
     </header>
     <div class="gmenupop" id="gMenu" hidden>
+      <button id="gStarredBtn">Starred messages</button>
       <button id="gProfileBtn">Profile</button>
       <button id="gSignOut">Sign out</button>
     </div>
@@ -181,6 +182,7 @@ async function renderHome() {
   $("#gSignOut").onclick = async () => { await signOut(auth); };
   $("#gMenuBtn").onclick = () => $("#gMenu").hidden = !$("#gMenu").hidden;
   $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
+  $("#gStarredBtn").onclick = () => { $("#gMenu").hidden = true; renderStarred(); };
   $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
   $("#gSearchInput").oninput = e => {
     const q = e.target.value.toLowerCase();
@@ -346,7 +348,7 @@ async function openChat(peerUid) {
     for (const d of snap.docs) {
       const m = d.data();
       const dec = m.deleted ? null : (key ? await decMsg(key, m.iv, m.ct) : null);
-      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted, reactions: m.reactions || {} });
+      out.push({ id: d.id, from: m.from, ts: m.ts ? m.ts.toMillis() : Date.now(), m: dec, deleted: !!m.deleted, reactions: m.reactions || {}, stars: m.stars || {} });
     }
     S.msgs = out;
     renderBubbles();
@@ -380,7 +382,7 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxFwd">Forward</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
@@ -482,7 +484,7 @@ function renderBubbles() {
       ${x.m && x.m.fwd ? '<div class="gfwd">↪ Forwarded</div>' : ""}
       ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${linkify(esc(x.m.text || ""))}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
-      <span class="gmeta">${fmtTime(x.ts)}${ticks}</span>
+      <span class="gmeta">${x.stars && x.stars[S.user.uid] ? '<span class="gstar">★</span> ' : ""}${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
   el.scrollTop = el.scrollHeight;
@@ -497,6 +499,8 @@ function renderBubbles() {
     $("#gCtxDelete").hidden = !mine2 || m.deleted;
     $("#gCtxReply").hidden = m.deleted;
     $("#gCtxFwd").hidden = m.deleted;
+    $("#gCtxStar").hidden = m.deleted;
+    $("#gCtxStar").textContent = (m.stars && m.stars[S.user.uid]) ? "Unstar" : "Star";
     $("#gCtxInfo").hidden = !mine2 || m.deleted;
     $("#gCtxReact").hidden = m.deleted;
     ctx.hidden = false;
@@ -555,6 +559,11 @@ function renderBubbles() {
       card.hidden = true;
       await doForward(mid, r.dataset.uid);
     });
+  };
+  $("#gCtxStar").onclick = () => {
+    const mid = ctx.dataset.mid;
+    ctx.hidden = true;
+    toggleStar(mid);
   };
 
   $("#gCtxDelete").onclick = () => { ctx.hidden = true; deleteMsg(ctx.dataset.mid, +ctx.dataset.ts); };
@@ -641,6 +650,54 @@ function showMsgInfo(x) {
   card.hidden = false;
   $("#gInfoClose").onclick = () => { card.hidden = true; };
   card.onclick = e => { if (e.target === card) card.hidden = true; };
+}
+
+async function toggleStar(mid) {
+  if (!S.openChat || !mid) return;
+  const mref = doc(db, "chats", S.openChat.cid, "msgs", mid);
+  const m = S.msgs.find(mm => mm.id === mid);
+  try {
+    if (m && m.stars && m.stars[S.user.uid]) {
+      await updateDoc(mref, { ["stars." + S.user.uid]: deleteField() });
+    } else {
+      await updateDoc(mref, { ["stars." + S.user.uid]: true });
+    }
+  } catch (e) { /* ignore */ }
+}
+
+async function renderStarred() {
+  S.screen = "starred";
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Starred messages</b></header>
+    <div class="gchatlist" id="gStarList"><div class="gempty"><p class="muted">Dhoondh rahe hain…</p></div></div>
+  </div>`;
+  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  const out = [];
+  for (const c of S.chats) {
+    const uid2 = c.members.find(u => u !== S.user.uid);
+    const peer = await peerOf(uid2);
+    if (!peer.pubKey) continue;
+    const cid = chatIdFor(c.members[0], c.members[1]);
+    const key = await dmKey(S.priv, peer.pubKey, S.user.uid, uid2);
+    const snap = await getDocs(query(collection(db, "chats", cid, "msgs"), orderBy("ts", "desc"), limit(200)));
+    for (const d of snap.docs) {
+      const m = d.data();
+      if (!m.stars || !m.stars[S.user.uid] || m.deleted) continue;
+      const dec = await decMsg(key, m.iv, m.ct);
+      out.push({ uid: uid2, name: peer.name || peer.email || "Dost", ts: m.ts ? m.ts.toMillis() : 0, dec });
+    }
+  }
+  out.sort((a, b) => b.ts - a.ts);
+  const list = $("#gStarList");
+  if (!list) return;
+  list.innerHTML = out.length ? out.map(x => `
+    <button class="gchatrow" data-peer="${x.uid}">
+      <span class="grow-main"><span class="grow-top"><b>${esc(x.name)}</b><span class="gtime">${fmtTime(x.ts)}</span></span>
+      <span class="grow-sub"><span class="gprev">${x.dec ? (x.dec.kind === "text" ? esc(x.dec.text || "") : x.dec.kind === "image" ? "📷 Photo" : "🎤 Voice message") : "[decrypt nahi hua]"}</span></span></span>
+    </button>`).join("") :
+    `<div class="gempty"><p>Koi starred message nahi.</p><p class="muted">Kisi message pe long-press karke Star dabao.</p></div>`;
+  list.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
 }
 
 async function doForward(mid, targetUid) {

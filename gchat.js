@@ -402,6 +402,8 @@ async function openChat(peerUid) {
   const peer = await peerOf(peerUid);
   const cid = chatIdFor(S.user.uid, peerUid);
   S.openChat = { cid, peerUid, peer };
+  S.selecting = false;
+  S.selected = new Set();
   S.unreadFrom = readTs(cid);
   renderChat();
   const cref = doc(db, "chats", cid);
@@ -476,7 +478,7 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxSelect">Select</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
@@ -726,26 +728,17 @@ function renderBubbles() {
     ctx.hidden = true;
     if (m && S.setReply) S.setReply(m);
   };
-  $("#gCtxFwd").onclick = async () => {
+  $("#gCtxFwd").onclick = () => {
     const mid = ctx.dataset.mid;
     ctx.hidden = true;
-    const card = $("#gFwdCard");
-    const list = [];
-    for (const c of S.chats) {
-      const uid2 = c.members.find(u => u !== S.user.uid);
-      const p = await peerOf(uid2);
-      list.push({ uid: uid2, name: p.name || p.email || "Dost" });
-    }
-    card.innerHTML = `<div class="ginfobody"><b>Forward to…</b>
-      ${list.length ? list.map(x => `<button class="gbtn gfwdrow" data-uid="${x.uid}">${esc(x.name)}</button>`).join("") : '<p>Koi aur chat nahi hai abhi</p>'}
-      <button class="gbtn" id="gFwdClose">Cancel</button></div>`;
-    card.hidden = false;
-    $("#gFwdClose").onclick = () => { card.hidden = true; };
-    card.onclick = e => { if (e.target === card) card.hidden = true; };
-    card.querySelectorAll(".gfwdrow").forEach(r => r.onclick = async () => {
-      card.hidden = true;
-      await doForward(mid, r.dataset.uid);
-    });
+    showForwardPicker([mid]);
+  };
+  $("#gCtxSelect").onclick = () => {
+    const mid = ctx.dataset.mid;
+    ctx.hidden = true;
+    S.selecting = true;
+    S.selected = new Set([mid]);
+    selRefresh();
   };
   $("#gCtxStar").onclick = () => {
     const mid = ctx.dataset.mid;
@@ -760,7 +753,15 @@ function renderBubbles() {
     if (m) showMsgInfo(m);
   };
   el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
-    b.oncontextmenu = e => { e.preventDefault(); openCtx(b, e.clientX, e.clientY); };
+    b.onclick = e => {
+      if (!S.selecting) return;
+      e.preventDefault();
+      const id = b.dataset.mid;
+      if (S.selected.has(id)) S.selected.delete(id); else S.selected.add(id);
+      if (!S.selected.size) { exitSel(); return; }
+      selRefresh();
+    };
+    b.oncontextmenu = e => { e.preventDefault(); if (S.selecting) return; openCtx(b, e.clientX, e.clientY); };
     let hold = null, swipe = null, moved = false;
     b.addEventListener("touchstart", e => { const t = e.touches[0]; moved = false; swipe = { x: t.clientX, y: t.clientY, dx: 0, active: false }; hold = setTimeout(() => openCtx(b, t.clientX, t.clientY), 600); }, { passive: true });
     b.addEventListener("dblclick", () => toggleReact(b.dataset.mid, "❤️"));
@@ -783,6 +784,63 @@ function renderBubbles() {
       if (swipe.active) { swipe.dx = Math.min(Math.max(dx, 0), 90); b.style.transform = `translateX(${swipe.dx}px)`; }
     }, { passive: true });
   });
+  if (S.selecting) selRefresh();
+}
+
+async function showForwardPicker(mids) {
+  const card = $("#gFwdCard");
+  const list = [];
+  for (const c of S.chats) {
+    const uid2 = c.members.find(u => u !== S.user.uid);
+    const p = await peerOf(uid2);
+    list.push({ uid: uid2, name: p.name || p.email || "Dost" });
+  }
+  card.innerHTML = `<div class="ginfobody"><b>Forward to…</b>
+    ${list.length ? list.map(x => `<button class="gbtn gfwdrow" data-uid="${x.uid}">${esc(x.name)}</button>`).join("") : '<p>Koi aur chat nahi hai abhi</p>'}
+    <button class="gbtn" id="gFwdClose">Cancel</button></div>`;
+  card.hidden = false;
+  $("#gFwdClose").onclick = () => { card.hidden = true; };
+  card.onclick = e => { if (e.target === card) card.hidden = true; };
+  card.querySelectorAll(".gfwdrow").forEach(r => r.onclick = async () => {
+    card.hidden = true;
+    for (const mid of mids) await doForward(mid, r.dataset.uid);
+  });
+}
+
+function exitSel() {
+  S.selecting = false;
+  S.selected = new Set();
+  renderChat();
+  renderBubbles();
+}
+
+function selRefresh() {
+  document.querySelectorAll(".gbubble[data-mid]").forEach(b => b.classList.toggle("seld", S.selecting && S.selected && S.selected.has(b.dataset.mid)));
+  const head = document.querySelector(".gchatpage .ghead");
+  if (!head || !S.selecting) return;
+  const n = S.selected.size;
+  const mineCount = [...S.selected].filter(id => { const m = S.msgs.find(mm => mm.id === id); return m && m.from === S.user.uid && !m.deleted; }).length;
+  head.innerHTML = `<button class="gicon" id="gSelClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><b class="gtitle" style="flex:1">${n} selected</b>
+    <button class="gicon" id="gSelStar" aria-label="Star"><svg viewBox="0 0 24 24" class="fill"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/></svg></button>
+    <button class="gicon" id="gSelFwd" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M14 5l7 7-7 7v-4C8 15 5 17 3 20c0-6 4-10 11-10V5z"/></svg></button>
+    ${mineCount ? `<button class="gicon" id="gSelDel" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M6 7h12M9 7V5h6v2m-8 0l1 12h8l1-12"/></svg></button>` : ""}`;
+  $("#gSelClose").onclick = () => exitSel();
+  $("#gSelStar").onclick = async () => {
+    const cid = S.openChat.cid;
+    for (const id of S.selected) { await updateDoc(doc(db, "chats", cid, "msgs", id), { ["stars." + S.user.uid]: true }).catch(() => {}); }
+    toast("Star lag gayi ★");
+    exitSel();
+  };
+  $("#gSelFwd").onclick = () => { const mids = [...S.selected]; exitSel(); showForwardPicker(mids); };
+  const delBtn = $("#gSelDel");
+  if (delBtn) delBtn.onclick = async () => {
+    const cid = S.openChat.cid;
+    const own = [...S.selected].filter(id => { const m = S.msgs.find(mm => mm.id === id); return m && m.from === S.user.uid && !m.deleted; });
+    if (!confirm(`${own.length} message(s) delete kare sabke liye?`)) return;
+    for (const id of own) { await updateDoc(doc(db, "chats", cid, "msgs", id), { deleted: true, iv: "", ct: "" }).catch(() => {}); }
+    toast(own.length + " delete ho gaye");
+    exitSel();
+  };
 }
 
 async function deleteMsg(mid, ts) {

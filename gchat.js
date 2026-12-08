@@ -435,9 +435,11 @@ async function openChat(peerUid) {
   if (S.unsubChatDoc) S.unsubChatDoc();
   S.unsubChatDoc = onSnapshot(doc(db, "chats", cid), d => {
     const prevRead = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[peerUid];
+    const prevPin = S.chatLive && S.chatLive.pinnedMid;
     S.chatLive = d.exists() ? d.data() : null;
     updatePeerStatus();
     const nowRead = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[peerUid];
+    if (prevPin !== (S.chatLive && S.chatLive.pinnedMid)) renderBubbles();
     if ((!prevRead && nowRead) || (prevRead && nowRead && nowRead.toMillis() !== prevRead.toMillis())) renderBubbles();
   });
   clearInterval(S.statusTimer);

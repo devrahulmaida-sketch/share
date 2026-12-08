@@ -400,3 +400,5 @@ button.avatar{cursor:pointer}
 .gmediagrid .gcell{width:100%;aspect-ratio:1;object-fit:cover;cursor:pointer;border-radius:4px}
 .gmediabig{display:flex;flex-direction:column;align-items:center;gap:14px;background:#111b21;padding:18px;border-radius:12px;max-width:92%}
 .gmediabig img{max-width:100%;max-height:70vh;border-radius:8px}
+.gmediabig .gbtnrow{display:flex;gap:10px}
+.gmediabig a.gbtn{text-decoration:none;display:inline-flex;align-items:center}

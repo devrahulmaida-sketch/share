@@ -120,7 +120,8 @@ function fmtDayLabel(ts) {
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
 function readTs(cid) { return +(localStorage.getItem("gchat_read_" + cid) || 0); }
-function markRead(cid, ts) { const t = ts || Date.now(); if (t > readTs(cid)) localStorage.setItem("gchat_read_" + cid, String(t)); }
+function markRead(cid, ts) { const t = ts || Date.now(); if (t > readTs(cid)) localStorage.setItem("gchat_read_" + cid, String(t)); localStorage.removeItem("gchat_munread_" + cid); }
+function manualUnread(cid) { return localStorage.getItem("gchat_munread_" + cid) === "1"; }
 
 async function peerOf(uid) {
   if (S.peers[uid]) return S.peers[uid];
@@ -168,9 +169,10 @@ async function renderHome() {
     const peerUid2 = c.members.find(u => u !== S.user.uid);
     const peerTy = c.typing && c.typing[peerUid2] && c.typing[peerUid2].toMillis && (Date.now() - c.typing[peerUid2].toMillis() < 6000);
     const unreadN = (S.unread && S.unread[cid]) || 0;
-    const unread = unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
+    const manual = manualUnread(cid);
+    const unread = manual || unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
     const peerReadMs = (c.readBy && c.readBy[peerUid2] && c.readBy[peerUid2].toMillis()) || 0;
-    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, typing: !!peerTy, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
+    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, manual, typing: !!peerTy, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }
   rows.sort((a, b) => { const ap = (S.pinned || []).includes(a.cid) ? 1 : 0, bp = (S.pinned || []).includes(b.cid) ? 1 : 0; return bp - ap || b.lastMs - a.lastMs; });
   const archSet = new Set(S.archived || []);
@@ -199,12 +201,12 @@ async function renderHome() {
         <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
-          <span class="grow-sub"><span class="gprev">${r.typing ? '<span class="gtyping">typing…</span>' : (r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : "") + esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : ""}</span></span>
+          <span class="grow-sub"><span class="gprev">${r.typing ? '<span class="gtyping">typing…</span>' : (r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : "") + esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : r.manual ? '<span class="gunread gdot"></span>' : ""}</span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
-    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button><button id="gDelChatBtn">Delete chat</button></div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button><button id="gMunreadBtn">Mark as unread</button><button id="gDelChatBtn">Delete chat</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -238,6 +240,7 @@ async function renderHome() {
   $("#gArchBtn").onclick = () => { hctx.hidden = true; toggleArchive(hctx.dataset.cid); };
   $("#gClearBtn").onclick = () => { hctx.hidden = true; clearChatByCid(hctx.dataset.cid); };
   $("#gDelChatBtn").onclick = () => { hctx.hidden = true; deleteChatByCid(hctx.dataset.cid); };
+  $("#gMunreadBtn").onclick = () => { hctx.hidden = true; localStorage.setItem("gchat_munread_" + hctx.dataset.cid, "1"); renderHome(); };
   const archRow = $("#gArchRow");
   if (archRow) archRow.onclick = () => renderArchived();
   if (!S.homeCtxHooked) {

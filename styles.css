@@ -402,3 +402,10 @@ button.avatar{cursor:pointer}
 .gmediabig img{max-width:100%;max-height:70vh;border-radius:8px}
 .gmediabig .gbtnrow{display:flex;gap:10px}
 .gmediabig a.gbtn{text-decoration:none;display:inline-flex;align-items:center}
+.gcapbody{gap:12px;align-items:stretch;min-width:280px}
+.gcapprev{max-width:320px;max-height:40vh;border-radius:10px;object-fit:contain;background:#111b21}
+.gcapbody input{border:1px solid #d1d7db;border-radius:20px;padding:10px 16px;font-size:15px;outline:none}
+.gcapbody input:focus{border-color:#00a884}
+.gbtnrow{display:flex;gap:10px;justify-content:flex-end}
+.gbtn.ghost{background:#e9edef;color:#111b21}
+.gbubble .gcap{display:block;margin-top:4px;font-size:14.5px}

@@ -154,7 +154,7 @@ async function previewOf(chat) {
   if (chat.lastCt && peer.pubKey) {
     const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
     const m = await decMsg(key, chat.lastIv, chat.lastCt);
-    if (m) preview = (m.kind === "image" ? "📷 " + (m.caption || "Photo") : m.text) || "";
+    if (m) preview = (m.kind === "image" ? "📷 " + (m.caption || "Photo") : m.kind === "audio" ? "🎤 Voice message" : m.text) || "";
   }
   return { peer, preview };
 }

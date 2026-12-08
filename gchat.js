@@ -194,7 +194,7 @@ async function renderHome() {
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
-    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button></div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -226,6 +226,7 @@ async function renderHome() {
   $("#gPinBtn").onclick = () => { hctx.hidden = true; togglePin(hctx.dataset.cid); };
   $("#gBlockBtn").onclick = () => { hctx.hidden = true; blockByChatId(hctx.dataset.cid); };
   $("#gArchBtn").onclick = () => { hctx.hidden = true; toggleArchive(hctx.dataset.cid); };
+  $("#gClearBtn").onclick = () => { hctx.hidden = true; clearChatByCid(hctx.dataset.cid); };
   const archRow = $("#gArchRow");
   if (archRow) archRow.onclick = () => renderArchived();
   if (!S.homeCtxHooked) {
@@ -465,7 +466,7 @@ function renderChat() {
   <div class="gpage gchatpage">
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <span class="gheadtap" id="gHeadInfo" role="button" aria-label="Contact info">${avatarHtml(p, 38)}
-      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button></header>
+      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button><button class="gicon" id="gChatMenuBtn" aria-label="More options"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></header>
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
     <div class="gdmsearch" id="gDmSearch" hidden><input id="gDmSearchInput" placeholder="Chat mein search…" autocomplete="off" /><span class="gdmcount" id="gDmCount"></span><button class="gicon dark" id="gDmPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="gicon dark" id="gDmNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
     <main class="gmsgs" id="gMsgs"></main>
@@ -482,6 +483,7 @@ function renderChat() {
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
+    <div class="gctxmenu" id="gChatMenu" hidden><button id="gExportBtn">Export chat</button></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <button class="gscrolldown" id="gScrollDown" hidden aria-label="Scroll to bottom"><svg viewBox="0 0 24 24"><path d="M12 16l-6-6h12z"/></svg></button>
     <input id="gPhoto" type="file" accept="image/*" hidden />
@@ -495,6 +497,9 @@ function renderChat() {
     S.openChat = null; renderHome();
   };
   $("#gHeadInfo").onclick = () => { if (!S.selecting) renderPeerInfo(); };
+  $("#gChatMenuBtn").onclick = e => { e.stopPropagation(); const m = $("#gChatMenu"); m.hidden = !m.hidden; };
+  $("#gExportBtn").onclick = () => { $("#gChatMenu").hidden = true; exportChat(); };
+  if (!S.chatMenuHooked) { S.chatMenuHooked = true; document.addEventListener("click", e => { const m = $("#gChatMenu"); if (m && !m.hidden && !e.target.closest("#gChatMenu") && !e.target.closest("#gChatMenuBtn")) m.hidden = true; }); }
   $("#gSend").onclick = sendText;
   $("#gMic").onclick = toggleVoice;
   const EMOJIS = "😀 😁 😂 🤣 😊 😇 🙂 😉 😍 😘 😜 🤪 🤔 🤨 😐 😴 😌 😎 🤩 🥳 😢 😭 😤 😠 🤯 😳 🥺 😬 🙄 😏 😷 🤒 🤕 🤢 🤮 🥵 🥶 😱 😨 😰 😥 🤗 🤫 🤥 😶 🙃 😔 😪 🤐 🤑 😋 😛 😝 🤭 😅 😆 😹 🙏 👍 👎 👊 ✊ 🤝 👏 🙌 💪 ☝️ 👆 👇 👈 👉 ✌️ 🤞 🤟 🤘 👌 🖐️ ✋ ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💖 💯 🔥 ✨ 🎉 🎂 🎁 ⚡ 🌟 ⭐ 🌈 ☀️ 🌙 🍕 🍔 🍟 ☕ 🏏 ⚽ 🏆 🚀 💻 📱 🎧 🎵 ✔️ ✅ ❌".split(" ");
@@ -570,6 +575,22 @@ async function toggleBlock(uid) {
   if (cur.has(uid)) cur.delete(uid); else cur.add(uid);
   S.blocked = [...cur];
   await updateDoc(doc(db, "users", S.user.uid), { blocked: S.blocked }).catch(() => {});
+  renderHome();
+}
+async function clearChatByCid(cid) {
+  const ok = confirm("Is chat ke saare messages delete ho jayenge (dono ke liye). Chat rahegi, messages nahi. Clear karein?");
+  if (!ok) return;
+  try {
+    for (const sub of ["msgs", "chunks"]) {
+      const snap = await getDocs(query(collection(db, "chats", cid, sub), limit(500)));
+      if (!snap.docs.length) continue;
+      const batch = writeBatch(db);
+      snap.docs.forEach(d => batch.delete(d.ref));
+      await batch.commit();
+    }
+    await updateDoc(doc(db, "chats", cid), { lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
+    toast("Chat clear ho gaya ✓");
+  } catch (e) { toast("Clear nahi hua"); }
   renderHome();
 }
 async function blockByChatId(cid) {
@@ -959,6 +980,23 @@ async function renderStarred() {
     </button>`).join("") :
     `<div class="gempty"><p>Koi starred message nahi.</p><p class="muted">Kisi message pe long-press karke Star dabao.</p></div>`;
   list.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
+}
+
+function exportChat() {
+  if (!S.openChat) return;
+  const p = S.openChat.peer;
+  const lines = (S.msgs || []).map(x => {
+    const who = x.from === S.user.uid ? (S.user.displayName || "Main") : (p.name || p.email || "Dost");
+    const body = x.deleted ? "Ye message delete kar diya gaya" : x.m ? (x.m.kind === "text" ? (x.m.text || "") : x.m.kind === "image" ? "[photo]" : "[voice message]") : "[decrypt nahi hua]";
+    return `[${fmtTime(x.ts)}] ${who}: ${body}`;
+  });
+  const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "RahulShare chat with " + (p.name || "dost").replace(/\W+/g, "_") + ".txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast("Chat export ho gaya ✓");
 }
 
 function renderPeerInfo() {

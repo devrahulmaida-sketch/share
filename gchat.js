@@ -176,6 +176,7 @@ async function renderHome() {
     ${(S.foreignKey || localStorage.getItem("gchat_force_foreign")) ? `<div class="gkeybanner"><span>⚠️ Ye naya device hai: ispe secure-chat key nahi hai, isliye purane encrypted messages yahan nahi khulenge.</span><button id="gKeyReset">Is device ko main banao</button></div>` : ""}
     <div class="gmenupop" id="gMenu" hidden>
       <button id="gStarredBtn">Starred messages</button>
+      <button id="gWallBtn">Chat wallpaper</button>
       <button id="gProfileBtn">Profile</button>
       <button id="gSignOut">Sign out</button>
     </div>
@@ -198,6 +199,7 @@ async function renderHome() {
   $("#gMenuBtn").onclick = () => $("#gMenu").hidden = !$("#gMenu").hidden;
   $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
   $("#gStarredBtn").onclick = () => { $("#gMenu").hidden = true; renderStarred(); };
+  $("#gWallBtn").onclick = () => { $("#gMenu").hidden = true; renderWallpaper(); };
   $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
   const kr = $("#gKeyReset");
   if (kr) kr.onclick = resetDeviceKey;
@@ -293,11 +295,19 @@ function renderProfile() {
     <div class="gprofile">
       ${av}
       <label>Name</label><p>${esc(u.displayName || "—")}</p>
+      <label>About</label><p class="gaboutrow">${esc(S.about || "Hey there! Rahul Share pe hoon 👋")} <button class="gaboutedit" id="gAboutEdit">✏️ Edit</button></p>
       <label>Gmail</label><p>${esc(u.email || "")}</p>
       <p class="muted">🔒 Tumhare messages end-to-end encrypted hain. Ye Gmail hi tumhari Rahul Share ID hai.</p>
     </div>
   </div>`;
   $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  $("#gAboutEdit").onclick = () => {
+    const cur = S.about || "Hey there! Rahul Share pe hoon 👋";
+    const v = prompt("Tumhara About / status:", cur);
+    if (v == null) return;
+    const about = v.trim().slice(0, 139) || "Hey there! Rahul Share pe hoon 👋";
+    updateDoc(doc(db, "users", S.user.uid), { about }).then(() => { S.about = about; renderProfile(); toast("About update ho gaya ✓"); }).catch(() => toast("Save nahi hua"));
+  };
 }
 
 async function loadContacts() {
@@ -548,10 +558,45 @@ function renderChat() {
   renderBubbles();
 }
 
+function renderWallpaper() {
+  S.screen = "wallpaper";
+  const cur = localStorage.getItem("gchat_wall") || "default";
+  const opts = [
+    ["default", "Doodle (default)", ""],
+    ["#efeae2", "Simple cream", "#efeae2"],
+    ["#d7e8d4", "Hara", "#d7e8d4"],
+    ["#d4e5f7", "Neela", "#d4e5f7"],
+    ["#f7dcd4", "Gulabi", "#f7dcd4"],
+    ["#e7dff5", "Baingani", "#e7dff5"],
+    ["#0b141a", "Dark", "#0b141a"]
+  ];
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Chat wallpaper</b></header>
+    <div class="gwalls">${opts.map(o => `<button class="gwall${cur === o[0] ? " sel" : ""}" data-wall="${o[0]}">${o[2] ? `<span class="gswatch" style="background:${o[2]}"></span>` : `<span class="gswatch gdoodle"></span>`}<span>${o[1]}</span></button>`).join("")}</div>
+    <p class="muted" style="padding:0 16px">Wallpaper sirf is device pe lagta hai.</p>
+  </div>`;
+  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  document.querySelectorAll(".gwall").forEach(b => b.onclick = () => {
+    if (b.dataset.wall === "default") localStorage.removeItem("gchat_wall"); else localStorage.setItem("gchat_wall", b.dataset.wall);
+    renderWallpaper();
+    toast("Wallpaper set ✓");
+  });
+}
+function applyWallpaper() {
+  const el = $("#gMsgs");
+  if (!el) return;
+  const w = localStorage.getItem("gchat_wall");
+  if (!w) { el.style.backgroundImage = ""; el.style.backgroundColor = ""; return; }
+  el.style.backgroundImage = "none";
+  el.style.backgroundColor = w;
+}
+
 function renderBubbles() {
   S._dividerShown = false;
   const el = $("#gMsgs");
   if (!el || !S.openChat) return;
+  applyWallpaper();
   let lastDay = "";
   const peerReadMs = (S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.openChat.peerUid] && S.chatLive.readBy[S.openChat.peerUid].toMillis()) || 0;
   el.innerHTML = S.msgs.map(x => {
@@ -920,6 +965,7 @@ async function afterSignIn(result) {
   else S.foreignKey = !["kty", "crv", "x", "y"].every(k => existingPub[k] === jwkPub[k]);
   await setDoc(doc(db, "users", S.user.uid), profile, { merge: true });
   const udoc = udocPre;
+  S.about = (udoc.exists() && udoc.data().about) || "";
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];
   S.archived = (udoc.exists() && udoc.data().archived) || [];
   const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});

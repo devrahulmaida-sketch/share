@@ -335,7 +335,7 @@ button.avatar{cursor:pointer}
 .greplyinfo{flex:1;display:flex;flex-direction:column;background:#fff;border-radius:8px;padding:6px 10px;overflow:hidden}
 .greplyinfo b{color:#00a884;font-size:13px}
 .greplyinfo span{font-size:13.5px;color:#3b4a54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gquote{display:flex;flex-direction:column;background:rgba(0,0,0,.06);border-left:3px solid #00a884;border-radius:6px;padding:4px 8px;margin-bottom:4px}
+.gquote{cursor:pointer;display:flex;flex-direction:column;background:rgba(0,0,0,.06);border-left:3px solid #00a884;border-radius:6px;padding:4px 8px;margin-bottom:4px}
 .gquote b{color:#00a884;font-size:12.5px}
 .gquote span{font-size:13px;color:#3b4a54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .gprofile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:28px 20px;background:#fff;flex:1}

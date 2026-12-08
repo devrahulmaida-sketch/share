@@ -438,8 +438,9 @@ async function openChat(peerUid) {
   S.unreadFrom = readTs(cid);
   renderChat();
   const cref = doc(db, "chats", cid);
-  const csnap = await getDoc(cref);
-  if (!csnap.exists()) {
+  let csnap = null;
+  try { csnap = await getDoc(cref); } catch (e) { csnap = null; }
+  if (!csnap || !csnap.exists()) {
     await setDoc(cref, { members: [S.user.uid, peerUid].sort(), createdAt: serverTimestamp(), lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
   }
   if (S.unsubMsgs) S.unsubMsgs();
@@ -1228,8 +1229,9 @@ async function doForward(mid, targetUid, silent) {
   if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
   const cid = chatIdFor(S.user.uid, targetUid);
   const cref = doc(db, "chats", cid);
-  const csnap = await getDoc(cref);
-  if (!csnap.exists()) {
+  let csnap = null;
+  try { csnap = await getDoc(cref); } catch (e) { csnap = null; }
+  if (!csnap || !csnap.exists()) {
     await setDoc(cref, { members: [S.user.uid, targetUid].sort(), createdAt: serverTimestamp(), lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
   }
   const obj = { kind: m.m.kind, fwd: true };

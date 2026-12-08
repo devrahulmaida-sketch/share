@@ -342,11 +342,12 @@ function renderProfile() {
 
 async function loadContacts() {
   if (S.contacts) return S.contacts;
+  if (!S.accessToken) return null;
   let list = [];
   if (S.accessToken) {
     try {
       const r = await fetch("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,phoneNumbers,photos&pageSize=1000&sortOrder=FIRST_NAME_ASCENDING", { headers: { Authorization: "Bearer " + S.accessToken } });
-      if (r.status === 401 || r.status === 403) return null;
+      if (!r.ok) return null;
       if (r.ok) {
         const j = await r.json();
         list = (j.connections || []).map(c => ({

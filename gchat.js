@@ -166,7 +166,8 @@ async function renderHome() {
   rows.sort((a, b) => { const ap = (S.pinned || []).includes(a.cid) ? 1 : 0, bp = (S.pinned || []).includes(b.cid) ? 1 : 0; return bp - ap || b.lastMs - a.lastMs; });
   const archSet = new Set(S.archived || []);
   const archN = rows.filter(r => archSet.has(r.cid)).length;
-  const vrows = rows.filter(r => !archSet.has(r.cid));
+  const blockedSet = new Set(S.blocked || []);
+  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.c.members.find(u => u !== S.user.uid)));
   root().innerHTML = `
   <div class="gpage">
     <header class="ghead"><b class="gtitle">Rahul Share</b>
@@ -177,6 +178,7 @@ async function renderHome() {
     <div class="gmenupop" id="gMenu" hidden>
       <button id="gStarredBtn">Starred messages</button>
       <button id="gWallBtn">Chat wallpaper</button>
+      <button id="gBlockedBtn">Blocked users</button>
       <button id="gProfileBtn">Profile</button>
       <button id="gSignOut">Sign out</button>
     </div>
@@ -192,7 +194,7 @@ async function renderHome() {
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
-    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button></div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -200,6 +202,7 @@ async function renderHome() {
   $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
   $("#gStarredBtn").onclick = () => { $("#gMenu").hidden = true; renderStarred(); };
   $("#gWallBtn").onclick = () => { $("#gMenu").hidden = true; renderWallpaper(); };
+  $("#gBlockedBtn").onclick = () => { $("#gMenu").hidden = true; renderBlocked(); };
   $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
   const kr = $("#gKeyReset");
   if (kr) kr.onclick = resetDeviceKey;
@@ -221,6 +224,7 @@ async function renderHome() {
     hctx.style.left = cx + "px"; hctx.style.top = cy + "px";
   };
   $("#gPinBtn").onclick = () => { hctx.hidden = true; togglePin(hctx.dataset.cid); };
+  $("#gBlockBtn").onclick = () => { hctx.hidden = true; blockByChatId(hctx.dataset.cid); };
   $("#gArchBtn").onclick = () => { hctx.hidden = true; toggleArchive(hctx.dataset.cid); };
   const archRow = $("#gArchRow");
   if (archRow) archRow.onclick = () => renderArchived();
@@ -556,6 +560,42 @@ function renderChat() {
     $("#gInput").focus();
   };
   renderBubbles();
+}
+
+async function toggleBlock(uid) {
+  const cur = new Set(S.blocked || []);
+  if (cur.has(uid)) cur.delete(uid); else cur.add(uid);
+  S.blocked = [...cur];
+  await updateDoc(doc(db, "users", S.user.uid), { blocked: S.blocked }).catch(() => {});
+  renderHome();
+}
+async function blockByChatId(cid) {
+  const c = (S.chats || []).find(x => chatIdFor(x.members[0], x.members[1]) === cid);
+  if (!c) return;
+  const uid = c.members.find(u => u !== S.user.uid);
+  const peer = await peerOf(uid);
+  if (!confirm(`${peer.name || peer.email} ko block karein? Wo tumhe is app pe message nahi bhej payenge (unke messages yahan nahi dikhenge).`)) return;
+  await toggleBlock(uid);
+  toast("Block kar diya 🚫");
+}
+async function renderBlocked() {
+  S.screen = "blocked";
+  const list = [];
+  for (const uid of (S.blocked || [])) list.push(await peerOf(uid).then(p => ({ uid, p })));
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Blocked users</b></header>
+    <div class="gchatlist">
+      ${list.length ? list.map(x => `
+        <div class="gchatrow" style="cursor:default">
+          ${avatarHtml(x.p, 48)}
+          <span class="grow-main"><span class="grow-top"><b>${esc(x.p.name || x.p.email)}</b></span><span class="grow-sub"><span class="gprev">${esc(x.p.email || "")}</span></span></span>
+          <button class="gunblock" data-uid="${x.uid}">Unblock</button>
+        </div>`).join("") : `<div class="gempty"><p>Koi blocked user nahi.</p></div>`}
+    </div>
+  </div>`;
+  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  document.querySelectorAll(".gunblock").forEach(b => b.onclick = async () => { await toggleBlock(b.dataset.uid); toast("Unblock ho gaya ✓"); renderBlocked(); });
 }
 
 function renderWallpaper() {
@@ -966,6 +1006,7 @@ async function afterSignIn(result) {
   await setDoc(doc(db, "users", S.user.uid), profile, { merge: true });
   const udoc = udocPre;
   S.about = (udoc.exists() && udoc.data().about) || "";
+  S.blocked = (udoc.exists() && udoc.data().blocked) || [];
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];
   S.archived = (udoc.exists() && udoc.data().archived) || [];
   const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});

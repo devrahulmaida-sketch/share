@@ -1033,7 +1033,7 @@ function renderPeerMedia() {
   $("#gBack").onclick = () => renderPeerInfo();
   document.querySelectorAll(".gmediagrid .gcell").forEach(img => img.onclick = () => {
     const card = $("#gMediaView");
-    card.innerHTML = `<div class="gmediabig"><img src="${img.src}" alt="photo" /><button class="gbtn" id="gMediaClose">Close</button></div>`;
+    card.innerHTML = `<div class="gmediabig"><img src="${img.src}" alt="photo" /><span class="gbtnrow"><a class="gbtn" id="gMediaDl" href="${img.src}" download="rahulshare-photo.jpg">⬇ Download</a><button class="gbtn" id="gMediaClose">Close</button></span></div>`;
     card.hidden = false;
     $("#gMediaClose").onclick = () => { card.hidden = true; };
     card.onclick = e => { if (e.target === card) card.hidden = true; };

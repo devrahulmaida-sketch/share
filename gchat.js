@@ -1020,6 +1020,26 @@ function exportChat() {
   toast("Chat export ho gaya ✓");
 }
 
+function renderPeerMedia() {
+  if (!S.openChat) return;
+  const photos = (S.msgs || []).filter(x => x.m && x.m.kind === "image");
+  S.screen = "peermedia";
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Media</b></header>
+    ${photos.length ? `<div class="gmediagrid">${photos.map(x => `<img class="gcell" data-mid="${x.id}" src="${esc(x.m.dataUrl)}" alt="photo" />`).join("")}</div>` : `<div class="gempty"><p>Koi photo nahi abhi tak.</p><p class="muted">Chat mein 📎 se photo bhejo.</p></div>`}
+    <div class="ginfocard" id="gMediaView" hidden></div>
+  </div>`;
+  $("#gBack").onclick = () => renderPeerInfo();
+  document.querySelectorAll(".gmediagrid .gcell").forEach(img => img.onclick = () => {
+    const card = $("#gMediaView");
+    card.innerHTML = `<div class="gmediabig"><img src="${img.src}" alt="photo" /><button class="gbtn" id="gMediaClose">Close</button></div>`;
+    card.hidden = false;
+    $("#gMediaClose").onclick = () => { card.hidden = true; };
+    card.onclick = e => { if (e.target === card) card.hidden = true; };
+  });
+}
+
 function renderPeerInfo() {
   if (!S.openChat) return;
   const oc = S.openChat;
@@ -1041,13 +1061,14 @@ function renderPeerInfo() {
       <label>Gmail</label><p>${esc(p.email || "")}</p>
     </div>
     <div class="gprofile gpeerrows">
-      <p class="gpeerstat">📷 Media: <b>${media}</b> photo${media === 1 ? "" : "s"}</p>
+      <button class="gpeerstat gpeerlink" id="gPiMedia">📷 Media: <b>${media}</b> photo${media === 1 ? "" : "s"} <span class="gpeerarrow">›</span></button>
       <p class="gpeerstat">★ Starred messages: <b>${starred}</b></p>
       <button class="gbtn" id="gPiBlock">${isBlocked ? "Unblock " : "Block "}${esc(nm)}</button>
     </div>
     <p class="muted gencp">🔒 Is chat ke messages end-to-end encrypted hain. Text, photos aur voice notes sirf tum dono ke devices pe khulte hain.</p>
   </div>`;
   $("#gBack").onclick = () => { openChat(oc.peerUid); };
+  $("#gPiMedia").onclick = () => renderPeerMedia();
   $("#gPiBlock").onclick = async () => {
     const cur = new Set(S.blocked || []);
     if (cur.has(oc.peerUid)) cur.delete(oc.peerUid); else cur.add(oc.peerUid);

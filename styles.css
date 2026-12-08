@@ -409,3 +409,4 @@ button.avatar{cursor:pointer}
 .gbtnrow{display:flex;gap:10px;justify-content:flex-end}
 .gbtn.ghost{background:#e9edef;color:#111b21}
 .gbubble .gcap{display:block;margin-top:4px;font-size:14.5px}
+.gbubble code{background:rgba(0,0,0,.08);border-radius:4px;padding:1px 5px;font-family:monospace;font-size:13.5px}

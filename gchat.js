@@ -82,6 +82,8 @@ const S = {
   openChat: null, unsubChats: null, unsubMsgs: null, msgs: []
 };
 const chatIdFor = (a, b) => [a, b].sort().join("_");
+const peerUidOf = (c, myUid) => c.members.find(u => u !== myUid) ?? myUid;
+const SELF_NAME = "Message yourself (You)";
 
 function toast(msg) {
   let t = $("#gtoast");
@@ -148,7 +150,7 @@ async function toggleArchive(cid) {
 }
 
 async function previewOf(chat) {
-  const peerUid = chat.members.find(u => u !== S.user.uid);
+  const peerUid = peerUidOf(chat, S.user.uid);
   const peer = await peerOf(peerUid);
   let preview = "";
   if (chat.lastCt && peer.pubKey) {
@@ -166,20 +168,21 @@ async function renderHome() {
     const cid = chatIdFor(c.members[0], c.members[1]);
     const { peer, preview } = await previewOf(c);
     const lastMs = c.lastAt ? c.lastAt.toMillis() : 0;
-    const peerUid2 = c.members.find(u => u !== S.user.uid);
-    const peerTy = c.typing && c.typing[peerUid2] && c.typing[peerUid2].toMillis && (Date.now() - c.typing[peerUid2].toMillis() < 6000);
+    const peerUid2 = peerUidOf(c, S.user.uid);
+    const isSelf = peerUid2 === S.user.uid;
+    const peerTy = !isSelf && c.typing && c.typing[peerUid2] && c.typing[peerUid2].toMillis && (Date.now() - c.typing[peerUid2].toMillis() < 6000);
     const unreadN = (S.unread && S.unread[cid]) || 0;
     const manual = manualUnread(cid);
     const unread = manual || unreadN > 0 || (lastMs > readTs(cid) && c.lastFrom !== S.user.uid);
     const peerReadMs = (c.readBy && c.readBy[peerUid2] && c.readBy[peerUid2].toMillis()) || 0;
-    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, manual, typing: !!peerTy, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
+    rows.push({ c, cid, peer, preview, lastMs, unread, unreadN, manual, isSelf, typing: !!peerTy, seen: c.lastFrom === S.user.uid && lastMs > 0 && lastMs <= peerReadMs });
   }
   rows.sort((a, b) => { const ap = (S.pinned || []).includes(a.cid) ? 1 : 0, bp = (S.pinned || []).includes(b.cid) ? 1 : 0; return bp - ap || b.lastMs - a.lastMs; });
   const archSet = new Set(S.archived || []);
   const archN = rows.filter(r => archSet.has(r.cid)).length;
   const blockedSet = new Set(S.blocked || []);
   const hiddenMap = S.hidden || {};
-  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.c.members.find(u => u !== S.user.uid)) && !(hiddenMap[r.cid] && r.lastMs <= hiddenMap[r.cid]));
+  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.peerUidOf(c, S.user.uid)) && !(hiddenMap[r.cid] && r.lastMs <= hiddenMap[r.cid]));
   const totalUn = vrows.reduce((n, r) => n + (r.unreadN || (r.manual ? 1 : 0)), 0);
   document.title = totalUn ? `(${totalUn > 99 ? "99+" : totalUn}) Rahul Share` : "Rahul Share";
   root().innerHTML = `
@@ -201,9 +204,9 @@ async function renderHome() {
     <div class="gchatlist" id="gChatList">
       ${archN ? `<button class="gchatrow garchrow" id="gArchRow"><span class="grow-main"><span class="grow-top"><b>📥 Archived</b><span class="gtime">${archN}</span></span></span></button>` : ""}
       ${vrows.length ? vrows.map(r => `
-        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
+        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.peerUidOf(c, S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
-          <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
+          <span class="grow-main"><span class="grow-top"><b>${esc(r.isSelf ? SELF_NAME : r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
           <span class="grow-sub"><span class="gprev">${r.typing ? '<span class="gtyping">typing…</span>' : (r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : "") + esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : r.manual ? '<span class="gunread gdot"></span>' : ""}</span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
@@ -238,6 +241,7 @@ async function renderHome() {
   const openHomeCtx = (row, x, y) => {
     row.dataset.noClick = "1";
     hctx.dataset.cid = row.dataset.cid;
+    $("#gBlockBtn").style.display = row.dataset.peer === S.user.uid ? "none" : "";
     $("#gPinBtn").textContent = (S.pinned || []).includes(row.dataset.cid) ? "Unpin chat" : "Pin chat";
     $("#gArchBtn").textContent = (S.archived || []).includes(row.dataset.cid) ? "Unarchive chat" : "Archive chat";
     hctx.hidden = false;
@@ -283,9 +287,9 @@ async function renderArchived() {
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Archived</b></header>
     <div class="gchatlist">
       ${rows.length ? rows.map(r => `
-        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.c.members.find(u => u !== S.user.uid)}">
+        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.peerUidOf(c, S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
-          <span class="grow-main"><span class="grow-top"><b>${esc(r.peer.name || r.peer.email)}</b><span class="gtime">${fmtTime(r.lastMs)}</span></span>
+          <span class="grow-main"><span class="grow-top"><b>${esc(r.isSelf ? SELF_NAME : r.peer.name || r.peer.email)}</b><span class="gtime">${fmtTime(r.lastMs)}</span></span>
           <span class="grow-sub"><span class="gprev">${esc(r.preview || "Tap to chat")}</span></span></span>
         </button>`).join("") :
         `<div class="gempty"><p>Koi archived chat nahi.</p></div>`}
@@ -399,6 +403,7 @@ async function renderContacts() {
       ${on ? "" : '<span class="ginvite">invite</span>'}
     </button>`;
   $("#gContactList").innerHTML =
+    `<button class="gchatrow" data-uid="${S.user.uid}">${avatarHtml({ photoURL: S.user.photoURL, name: S.user.name || "Aap" }, 44)}<span class="grow-main"><span class="grow-top"><b>Message yourself</b></span><span class="grow-sub"><span class="gprev">Notes, links, photos — khud ke liye</span></span></span></button>` +
     (onApp.length + extraUsers.length ? `<div class="gsechead">Rahul Share pe hain</div>${onApp.map(c => row(c, true)).join("")}${extraUsers.map(c => row(c, true)).join("")}` : "") +
     (offApp.length ? `<div class="gsechead">Abhi Rahul Share pe nahi</div>${offApp.map(c => row(c, false)).join("")}` : "") +
     (!contacts.length ? `<div class="gempty"><p class="muted">Google contacts nahi mil sake. Upar Gmail address se add karo.</p></div>` : "");
@@ -493,7 +498,7 @@ function renderChat() {
   <div class="gpage gchatpage">
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <span class="gheadtap" id="gHeadInfo" role="button" aria-label="Contact info">${avatarHtml(p, 38)}
-      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button><button class="gicon" id="gChatMenuBtn" aria-label="More options"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></header>
+      <span class="gheadtext"><b>${esc(S.openChat.peerUid === S.user.uid ? SELF_NAME : p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button><button class="gicon" id="gChatMenuBtn" aria-label="More options"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></header>
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
     <button class="gpinbar" id="gPinBar" hidden></button>
     <div class="gdmsearch" id="gDmSearch" hidden><input id="gDmSearchInput" placeholder="Chat mein search…" autocomplete="off" /><span class="gdmcount" id="gDmCount"></span><button class="gicon dark" id="gDmPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="gicon dark" id="gDmNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
@@ -646,7 +651,7 @@ async function deleteChatByCid(cid) {
 async function blockByChatId(cid) {
   const c = (S.chats || []).find(x => chatIdFor(x.members[0], x.members[1]) === cid);
   if (!c) return;
-  const uid = c.members.find(u => u !== S.user.uid);
+  const uid = peerUidOf(c, S.user.uid);
   const peer = await peerOf(uid);
   if (!confirm(`${peer.name || peer.email} ko block karein? Wo tumhe is app pe message nahi bhej payenge (unke messages yahan nahi dikhenge).`)) return;
   await toggleBlock(uid);
@@ -938,9 +943,9 @@ async function showForwardPicker(mids) {
   const card = $("#gFwdCard");
   const list = [];
   for (const c of S.chats) {
-    const uid2 = c.members.find(u => u !== S.user.uid);
+    const uid2 = peerUidOf(c, S.user.uid);
     const p = await peerOf(uid2);
-    list.push({ uid: uid2, name: p.name || p.email || "Dost" });
+    list.push({ uid: uid2, name: uid2 === S.user.uid ? SELF_NAME : p.name || p.email || "Dost" });
   }
   const picked = new Set();
   card.innerHTML = `<div class="ginfobody"><b>Forward to…</b> <span id="gFwdCount" style="opacity:.6;font-size:12px"></span>
@@ -1094,7 +1099,7 @@ async function renderStarred() {
   $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
   const out = [];
   for (const c of S.chats) {
-    const uid2 = c.members.find(u => u !== S.user.uid);
+    const uid2 = peerUidOf(c, S.user.uid);
     const peer = await peerOf(uid2);
     if (!peer.pubKey) continue;
     const cid = chatIdFor(c.members[0], c.members[1]);

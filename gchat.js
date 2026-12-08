@@ -194,6 +194,7 @@ async function renderHome() {
       <button id="gWallBtn">Chat wallpaper</button>
       <button id="gBlockedBtn">Blocked users</button>
       <button id="gProfileBtn">Profile</button>
+      <button id="gEnterSendBtn">Enter se send: ON</button>
       <button id="gSignOut">Sign out</button>
     </div>
     <div class="gsearch" id="gSearchBar" hidden><input id="gSearchInput" placeholder="Search…" autocomplete="off" /></div>
@@ -214,6 +215,14 @@ async function renderHome() {
   $("#gSignOut").onclick = async () => { await signOut(auth); };
   $("#gMenuBtn").onclick = () => $("#gMenu").hidden = !$("#gMenu").hidden;
   $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
+  const esBtn = $("#gEnterSendBtn");
+  esBtn.textContent = "Enter se send: " + (localStorage.getItem("gchat_enter_send") === "0" ? "OFF" : "ON");
+  esBtn.onclick = () => {
+    const cur = localStorage.getItem("gchat_enter_send") !== "0";
+    localStorage.setItem("gchat_enter_send", cur ? "0" : "1");
+    esBtn.textContent = "Enter se send: " + (cur ? "OFF" : "ON");
+    toast(cur ? "Ab Enter nayi line banayega" : "Ab Enter message bhejega ✓");
+  };
   $("#gStarredBtn").onclick = () => { $("#gMenu").hidden = true; renderStarred(); };
   $("#gWallBtn").onclick = () => { $("#gMenu").hidden = true; renderWallpaper(); };
   $("#gBlockedBtn").onclick = () => { $("#gMenu").hidden = true; renderBlocked(); };
@@ -549,7 +558,7 @@ function renderChat() {
   const autoGrow = () => { const t = $("#gInput"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 110) + "px"; };
   $("#gInput").addEventListener("input", () => { syncComposerBtns(); autoGrow(); });
   syncComposerBtns();
-  $("#gInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); } });
+  $("#gInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && localStorage.getItem("gchat_enter_send") !== "0") { e.preventDefault(); sendText(); } });
   let lastTypeSent = 0;
   $("#gInput").addEventListener("input", () => {
     const now = Date.now();

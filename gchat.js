@@ -484,6 +484,7 @@ function renderChat() {
       <span class="gheadtap" id="gHeadInfo" role="button" aria-label="Contact info">${avatarHtml(p, 38)}
       <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button><button class="gicon" id="gChatMenuBtn" aria-label="More options"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></header>
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
+    <button class="gpinbar" id="gPinBar" hidden></button>
     <div class="gdmsearch" id="gDmSearch" hidden><input id="gDmSearchInput" placeholder="Chat mein search…" autocomplete="off" /><span class="gdmcount" id="gDmCount"></span><button class="gicon dark" id="gDmPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="gicon dark" id="gDmNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
     <main class="gmsgs" id="gMsgs"></main>
     <div class="greplybar" id="gReplyBar" hidden><span class="greplyinfo"><b id="gReplyName"></b><span id="gReplyText"></span></span><button class="gicon dark" id="gReplyCancel" aria-label="Cancel reply"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -495,7 +496,7 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxSelect">Select</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxCopy">Copy</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxSelect">Select</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxPin">Pin</button><button id="gCtxCopy">Copy</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
@@ -732,6 +733,20 @@ function renderBubbles() {
     }
   }
   if (S.dmApply && $("#gDmSearch") && !$("#gDmSearch").hidden && $("#gDmSearchInput").value.trim()) S.dmApply();
+  const pinBar = $("#gPinBar");
+  if (pinBar) {
+    const pmid = S.chatLive && S.chatLive.pinnedMid;
+    const pm = pmid && S.msgs.find(mm => mm.id === pmid && !mm.deleted);
+    if (pm) {
+      pinBar.hidden = false;
+      const ptxt = pm.m ? (pm.m.kind === "image" ? "📷 " + (pm.m.caption || "Photo") : pm.m.kind === "audio" ? "🎤 Voice message" : (pm.m.text || "").slice(0, 60)) : "";
+      pinBar.innerHTML = `<span class="gpinbar-t">📌 <b>${esc(pm.from === S.user.uid ? "Tum" : (S.openChat.peer.name || "Dost"))}</b> ${esc(ptxt)}</span>`;
+      pinBar.onclick = () => {
+        const t = el.querySelector('.gbubble[data-mid="' + pmid + '"]');
+        if (t) { t.scrollIntoView({ block: "center" }); t.classList.add("hlcur"); setTimeout(() => t.classList.remove("hlcur"), 1600); }
+      };
+    } else pinBar.hidden = true;
+  }
   const ctx = $("#gCtxMenu");
   const openCtx = (b, x, y) => {
     const m = S.msgs.find(mm => mm.id === b.dataset.mid);
@@ -744,6 +759,8 @@ function renderBubbles() {
     $("#gCtxFwd").hidden = m.deleted;
     $("#gCtxStar").hidden = m.deleted;
     $("#gCtxStar").textContent = (m.stars && m.stars[S.user.uid]) ? "Unstar" : "Star";
+    $("#gCtxPin").hidden = m.deleted;
+    $("#gCtxPin").textContent = (S.chatLive && S.chatLive.pinnedMid === ctx.dataset.mid) ? "Unpin" : "Pin";
     $("#gCtxCopy").hidden = m.deleted || !m.m || m.m.kind !== "text";
     $("#gCtxInfo").hidden = !mine2 || m.deleted;
     $("#gCtxReact").hidden = m.deleted;
@@ -806,6 +823,13 @@ function renderBubbles() {
     const mid = ctx.dataset.mid;
     ctx.hidden = true;
     toggleStar(mid);
+  };
+  $("#gCtxPin").onclick = () => {
+    const mid = ctx.dataset.mid;
+    ctx.hidden = true;
+    const cref2 = doc(db, "chats", S.openChat.cid);
+    if (S.chatLive && S.chatLive.pinnedMid === mid) updateDoc(cref2, { pinnedMid: deleteField() }).then(() => toast("Unpin ho gaya")).catch(() => toast("Pin nahi hua"));
+    else updateDoc(cref2, { pinnedMid: mid }).then(() => toast("Message pin ho gaya 📌")).catch(() => toast("Pin nahi hua"));
   };
 
   $("#gCtxDelete").onclick = () => { ctx.hidden = true; deleteMsg(ctx.dataset.mid, +ctx.dataset.ts); };

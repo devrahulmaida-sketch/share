@@ -144,7 +144,7 @@ async function previewOf(chat) {
   if (chat.lastCt && peer.pubKey) {
     const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
     const m = await decMsg(key, chat.lastIv, chat.lastCt);
-    if (m) preview = (m.kind === "image" ? "📷 Photo" : m.text) || "";
+    if (m) preview = (m.kind === "image" ? "📷 " + (m.caption || "Photo") : m.text) || "";
   }
   return { peer, preview };
 }
@@ -485,6 +485,7 @@ function renderChat() {
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
+    <div class="ginfocard" id="gCapCard" hidden></div>
     <div class="gctxmenu" id="gChatMenu" hidden><button id="gCmContact">View contact</button><button id="gCmMedia">Media</button><button id="gCmWall">Wallpaper</button><button id="gExportBtn">Export chat</button><button id="gCmClear">Clear chat</button></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <button class="gscrolldown" id="gScrollDown" hidden aria-label="Scroll to bottom"><svg viewBox="0 0 24 24"><path d="M12 16l-6-6h12z"/></svg></button>
@@ -537,7 +538,7 @@ function renderChat() {
   $("#gAttach").onclick = () => $("#gPhoto").click();
   $("#gCam").onclick = () => $("#gCamInput").click();
   $("#gCamInput").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
-  $("#gPhoto").onchange = e => { if (e.target.files[0]) sendImage(e.target.files[0]); e.target.value = ""; };
+  $("#gPhoto").onchange = e => { if (e.target.files[0]) previewImage(e.target.files[0]); e.target.value = ""; };
   const dmBar = $("#gDmSearch"), dmInp = $("#gDmSearchInput");
   S.dmIdx = -1;
   const dmApply = () => {
@@ -566,7 +567,7 @@ function renderChat() {
   $("#gReplyCancel").onclick = clearReply;
   S.clearReply = clearReply;
   S.setReply = x => {
-    const t = x.m ? (x.m.kind === "image" ? "📷 Photo" : x.m.kind === "audio" ? "🎤 Voice message" : (x.m.text || "").slice(0, 90)) : "";
+    const t = x.m ? (x.m.kind === "image" ? "📷 " + (x.m.caption || "Photo") : x.m.kind === "audio" ? "🎤 Voice message" : (x.m.text || "").slice(0, 90)) : "";
     S.reply = { name: x.from === S.user.uid ? "Tum" : (S.openChat.peer.name || "Dost"), t };
     $("#gReplyName").textContent = S.reply.name;
     $("#gReplyText").textContent = t;
@@ -698,7 +699,7 @@ function renderBubbles() {
       ${(() => { const ev = Object.values(x.reactions || {}); return ev.length ? `<span class="greaction">${[...new Set(ev)].join("")}${ev.length > 1 ? " " + ev.length : ""}</span>` : ""; })()}
       ${x.m && x.m.fwd ? '<div class="gfwd">↪ Forwarded</div>' : ""}
       ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
-      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${linkify(esc(x.m.text || ""))}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
+      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />${x.m.caption ? `<span class="gcap">${linkify(esc(x.m.caption))}</span>` : ""}` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${linkify(esc(x.m.text || ""))}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${x.stars && x.stars[S.user.uid] ? '<span class="gstar">★</span> ' : ""}${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
@@ -1001,7 +1002,7 @@ async function renderStarred() {
   list.innerHTML = out.length ? out.map(x => `
     <button class="gchatrow" data-peer="${x.uid}">
       <span class="grow-main"><span class="grow-top"><b>${esc(x.name)}</b><span class="gtime">${fmtTime(x.ts)}</span></span>
-      <span class="grow-sub"><span class="gprev">${x.dec ? (x.dec.kind === "text" ? esc(x.dec.text || "") : x.dec.kind === "image" ? "📷 Photo" : "🎤 Voice message") : "[decrypt nahi hua]"}</span></span></span>
+      <span class="grow-sub"><span class="gprev">${x.dec ? (x.dec.kind === "text" ? esc(x.dec.text || "") : x.dec.kind === "image" ? "📷 " + esc(x.dec.caption || "Photo") : "🎤 Voice message") : "[decrypt nahi hua]"}</span></span></span>
     </button>`).join("") :
     `<div class="gempty"><p>Koi starred message nahi.</p><p class="muted">Kisi message pe long-press karke Star dabao.</p></div>`;
   list.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
@@ -1012,7 +1013,7 @@ function exportChat() {
   const p = S.openChat.peer;
   const lines = (S.msgs || []).map(x => {
     const who = x.from === S.user.uid ? (S.user.displayName || "Main") : (p.name || p.email || "Dost");
-    const body = x.deleted ? "Ye message delete kar diya gaya" : x.m ? (x.m.kind === "text" ? (x.m.text || "") : x.m.kind === "image" ? "[photo]" : "[voice message]") : "[decrypt nahi hua]";
+    const body = x.deleted ? "Ye message delete kar diya gaya" : x.m ? (x.m.kind === "text" ? (x.m.text || "") : x.m.kind === "image" ? (x.m.caption ? "[photo] " + x.m.caption : "[photo]") : "[voice message]") : "[decrypt nahi hua]";
     return `[${fmtTime(x.ts)}] ${who}: ${body}`;
   });
   const blob = new Blob([lines.join("\n")], { type: "text/plain" });
@@ -1096,7 +1097,7 @@ async function doForward(mid, targetUid) {
   }
   const obj = { kind: m.m.kind, fwd: true };
   if (m.m.kind === "text") obj.text = m.m.text;
-  else if (m.m.kind === "image") obj.dataUrl = m.m.dataUrl;
+  else if (m.m.kind === "image") { obj.dataUrl = m.m.dataUrl; if (m.m.caption) obj.caption = m.m.caption; }
   else if (m.m.kind === "audio") { obj.dataUrl = m.m.dataUrl; obj.dur = m.m.dur; }
   const key = await dmKey(S.priv, peer.pubKey, S.user.uid, targetUid);
   const { iv, ct } = await encMsg(key, obj);
@@ -1114,9 +1115,9 @@ async function sendText() {
   await sendPayload({ kind: "text", text });
 }
 
-async function sendImage(file) {
+async function previewImage(file) {
   if (!S.openChat) return;
-  toast("Photo bhej rahe hain…");
+  toast("Photo taiyar ho rahi hai…");
   const img = await createImageBitmap(file);
   const max = 1024;
   const scale = Math.min(1, max / Math.max(img.width, img.height));
@@ -1125,7 +1126,24 @@ async function sendImage(file) {
   cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
   const dataUrl = cv.toDataURL("image/jpeg", 0.82);
   if (dataUrl.length > 700000) return toast("Photo bahut badi hai, chhoti photo bhejo");
-  await sendPayload({ kind: "image", dataUrl });
+  const card = $("#gCapCard");
+  card.innerHTML = `<div class="ginfobody gcapbody"><img class="gcapprev" src="${dataUrl}" alt="preview" />
+    <input id="gCapInput" placeholder="Caption likho (optional)…" autocomplete="off" maxlength="300" />
+    <span class="gbtnrow"><button class="gbtn ghost" id="gCapCancel">Cancel</button><button class="gbtn" id="gCapSend">Bhejo ➤</button></span></div>`;
+  card.hidden = false;
+  $("#gCapInput").focus();
+  $("#gCapCancel").onclick = () => { card.hidden = true; };
+  card.onclick = e => { if (e.target === card) card.hidden = true; };
+  const doSend = async () => {
+    const caption = $("#gCapInput").value.trim().slice(0, 300);
+    card.hidden = true;
+    toast("Photo bhej rahe hain…");
+    const obj = { kind: "image", dataUrl };
+    if (caption) obj.caption = caption;
+    await sendPayload(obj);
+  };
+  $("#gCapSend").onclick = doSend;
+  $("#gCapInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); doSend(); } });
 }
 
 async function sendPayload(obj) {

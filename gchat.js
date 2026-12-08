@@ -503,6 +503,7 @@ function renderChat() {
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
     <div class="ginfocard" id="gCapCard" hidden></div>
+    <div class="ginfocard" id="gMediaView" hidden></div>
     <div class="gctxmenu" id="gChatMenu" hidden><button id="gCmContact">View contact</button><button id="gCmMedia">Media</button><button id="gCmWall">Wallpaper</button><button id="gExportBtn">Export chat</button><button id="gCmClear">Clear chat</button></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <button class="gscrolldown" id="gScrollDown" hidden aria-label="Scroll to bottom"><svg viewBox="0 0 24 24"><path d="M12 16l-6-6h12z"/></svg></button>
@@ -871,6 +872,8 @@ function renderBubbles() {
     if (m) showMsgInfo(m);
   };
   el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
+    const gi = b.querySelector(".gmsgimg");
+    if (gi) gi.onclick = e => { if (S.selecting) return; e.stopPropagation(); openImgViewer(gi.src); };
     const au = b.querySelector(".gaudio");
     if (au) {
       const a = au.querySelector("audio"), sp = au.querySelector(".gspeed");
@@ -1093,6 +1096,27 @@ async function renderStarred() {
     </button>`).join("") :
     `<div class="gempty"><p>Koi starred message nahi.</p><p class="muted">Kisi message pe long-press karke Star dabao.</p></div>`;
   list.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
+}
+
+function openImgViewer(src) {
+  const card = $("#gMediaView");
+  if (!card) return;
+  card.innerHTML = `<div class="gmediabig"><img id="gViewImg" src="${src}" alt="photo" draggable="false" /><span class="gbtnrow"><a class="gbtn" href="${src}" download="rahulshare-photo.jpg">⬇ Download</a><button class="gbtn" id="gMediaClose">Close</button></span></div>`;
+  card.hidden = false;
+  const img = $("#gViewImg");
+  let scale = 1, tx = 0, ty = 0, drag = null;
+  const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`; img.style.cursor = scale > 1 ? "grab" : "zoom-in"; };
+  img.ondblclick = () => { if (scale > 1) { scale = 1; tx = 0; ty = 0; } else scale = 2; apply(); };
+  card.onwheel = e => { e.preventDefault(); scale = Math.min(5, Math.max(1, scale - Math.sign(e.deltaY) * 0.4)); if (scale === 1) { tx = 0; ty = 0; } apply(); };
+  img.onmousedown = e => { if (scale > 1) { drag = { x: e.clientX - tx, y: e.clientY - ty }; img.style.cursor = "grabbing"; e.preventDefault(); } };
+  window.onmousemove = e => { if (drag) { tx = e.clientX - drag.x; ty = e.clientY - drag.y; apply(); } };
+  window.onmouseup = () => { if (drag) { drag = null; apply(); } };
+  let lastTap2 = 0;
+  img.addEventListener("touchend", () => { const now = Date.now(); if (now - lastTap2 < 350) { if (scale > 1) { scale = 1; tx = 0; ty = 0; } else scale = 2; apply(); } lastTap2 = now; });
+  const close = () => { card.hidden = true; window.onmousemove = null; window.onmouseup = null; };
+  $("#gMediaClose").onclick = close;
+  card.onclick = e => { if (e.target === card) close(); };
+  apply();
 }
 
 function exportChat() {

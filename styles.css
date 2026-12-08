@@ -292,7 +292,10 @@ button.avatar{cursor:pointer}
 .gmsgimg{max-width:100%;border-radius:6px;display:block}
 .gmeta{font-size:11px;color:#667781;align-self:flex-end;margin-top:2px}
 .gcomposer{display:flex;align-items:flex-end;gap:6px;padding:8px 10px;background:#f0f2f5}
-.gcomposer textarea{flex:1;border:0;border-radius:22px;padding:11px 16px;font-size:15.5px;resize:none;outline:none;max-height:110px;background:#fff;font-family:inherit}
+.ginputpill{flex:1;display:flex;align-items:flex-end;gap:2px;background:#fff;border-radius:22px;padding:3px 4px;min-height:46px;min-width:0}
+.gcomposer textarea{flex:1;border:0;padding:10px 4px;font-size:15.5px;resize:none;outline:none;max-height:110px;background:transparent;font-family:inherit;min-width:0}
+.gcomposer.typing #gCam{display:none}
+.gbackchats{margin:10px auto;display:block}
 .gsend{width:46px;height:46px;border-radius:50%;border:0;background:#00a884;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
 .gsend svg{width:22px;height:22px;fill:#fff;margin-left:2px}
 #gtoast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%) translateY(20px);background:#111;color:#fff;padding:10px 18px;border-radius:20px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:100;max-width:80%;text-align:center}

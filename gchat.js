@@ -21,6 +21,15 @@ provider.addScope("https://www.googleapis.com/auth/contacts.readonly");
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const linkify = s => s.replace(/(https?:\/\/[^\s<]+)/g, u => `<a href="${u}" target="_blank" rel="noopener" class="glink">${u}</a>`);
+const fmtText = t => {
+  let s = esc(t);
+  s = s.replace(/```([\s\S]+?)```/g, "<code>$1</code>");
+  s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
+  s = s.replace(/_([^_\n]+)_/g, "<i>$1</i>");
+  s = s.replace(/~([^~\n]+)~/g, "<s>$1</s>");
+  return linkify(s);
+};
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
 
@@ -699,7 +708,7 @@ function renderBubbles() {
       ${(() => { const ev = Object.values(x.reactions || {}); return ev.length ? `<span class="greaction">${[...new Set(ev)].join("")}${ev.length > 1 ? " " + ev.length : ""}</span>` : ""; })()}
       ${x.m && x.m.fwd ? '<div class="gfwd">↪ Forwarded</div>' : ""}
       ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
-      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />${x.m.caption ? `<span class="gcap">${linkify(esc(x.m.caption))}</span>` : ""}` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${linkify(esc(x.m.text || ""))}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
+      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />${x.m.caption ? `<span class="gcap">${fmtText(x.m.caption)}</span>` : ""}` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${fmtText(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${x.stars && x.stars[S.user.uid] ? '<span class="gstar">★</span> ' : ""}${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");

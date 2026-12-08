@@ -182,7 +182,7 @@ async function renderHome() {
   const archN = rows.filter(r => archSet.has(r.cid)).length;
   const blockedSet = new Set(S.blocked || []);
   const hiddenMap = S.hidden || {};
-  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.peerUidOf(c, S.user.uid)) && !(hiddenMap[r.cid] && r.lastMs <= hiddenMap[r.cid]));
+  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(peerUidOf(r.c, S.user.uid)) && !(hiddenMap[r.cid] && r.lastMs <= hiddenMap[r.cid]));
   const totalUn = vrows.reduce((n, r) => n + (r.unreadN || (r.manual ? 1 : 0)), 0);
   document.title = totalUn ? `(${totalUn > 99 ? "99+" : totalUn}) Rahul Share` : "Rahul Share";
   root().innerHTML = `
@@ -204,7 +204,7 @@ async function renderHome() {
     <div class="gchatlist" id="gChatList">
       ${archN ? `<button class="gchatrow garchrow" id="gArchRow"><span class="grow-main"><span class="grow-top"><b>📥 Archived</b><span class="gtime">${archN}</span></span></span></button>` : ""}
       ${vrows.length ? vrows.map(r => `
-        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.peerUidOf(c, S.user.uid)}">
+        <button class="gchatrow" data-cid="${r.cid}" data-peer="${peerUidOf(r.c, S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.isSelf ? SELF_NAME : r.peer.name || r.peer.email)}</b><span class="gtime${r.unread ? " new" : ""}">${fmtTime(r.lastMs)}</span>${(S.pinned || []).includes(r.cid) ? '<span class="gpin">📌</span>' : ""}</span>
           <span class="grow-sub"><span class="gprev">${r.typing ? '<span class="gtyping">typing…</span>' : (r.c.lastFrom === S.user.uid ? (r.seen ? '<span class="gticks read">✓✓</span> ' : '<span class="gticks">✓</span> ') : "") + esc(r.preview || "Tap to chat")}</span>${r.unreadN ? `<span class="gunread">${r.unreadN > 99 ? "99+" : r.unreadN}</span>` : r.manual ? '<span class="gunread gdot"></span>' : ""}</span></span>
@@ -287,7 +287,7 @@ async function renderArchived() {
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Archived</b></header>
     <div class="gchatlist">
       ${rows.length ? rows.map(r => `
-        <button class="gchatrow" data-cid="${r.cid}" data-peer="${r.peerUidOf(c, S.user.uid)}">
+        <button class="gchatrow" data-cid="${r.cid}" data-peer="${peerUidOf(r.c, S.user.uid)}">
           ${avatarHtml(r.peer, 48)}
           <span class="grow-main"><span class="grow-top"><b>${esc(r.isSelf ? SELF_NAME : r.peer.name || r.peer.email)}</b><span class="gtime">${fmtTime(r.lastMs)}</span></span>
           <span class="grow-sub"><span class="gprev">${esc(r.preview || "Tap to chat")}</span></span></span>

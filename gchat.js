@@ -122,7 +122,7 @@ function fmtDayLabel(ts) {
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
 function readTs(cid) { return +(localStorage.getItem("gchat_read_" + cid) || 0); }
-function markRead(cid, ts) { const t = ts || Date.now(); if (t > readTs(cid)) localStorage.setItem("gchat_read_" + cid, String(t)); localStorage.removeItem("gchat_munread_" + cid); }
+function markRead(cid, ts) { const t = ts || Date.now(); if (t > readTs(cid)) localStorage.setItem("gchat_read_" + cid, String(t)); localStorage.removeItem("gchat_munread_" + cid); if (S.unread) S.unread[cid] = 0; }
 function manualUnread(cid) { return localStorage.getItem("gchat_munread_" + cid) === "1"; }
 
 async function peerOf(uid) {

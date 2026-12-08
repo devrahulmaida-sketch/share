@@ -16,7 +16,8 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const provider = new GoogleAuthProvider();
-provider.addScope("https://www.googleapis.com/auth/contacts.readonly");
+const contactsProvider = new GoogleAuthProvider();
+contactsProvider.addScope("https://www.googleapis.com/auth/contacts.readonly");
 
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -197,10 +198,8 @@ async function renderHome() {
     ${(S.foreignKey || localStorage.getItem("gchat_force_foreign")) ? `<div class="gkeybanner"><span>⚠️ Ye naya device hai: ispe secure-chat key nahi hai, isliye purane encrypted messages yahan nahi khulenge.</span><button id="gKeyReset">Is device ko main banao</button></div>` : ""}
     <div class="gmenupop" id="gMenu" hidden>
       <button id="gStarredBtn">Starred messages</button>
-      <button id="gWallBtn">Chat wallpaper</button>
-      <button id="gBlockedBtn">Blocked users</button>
-      <button id="gProfileBtn">Profile</button>
-      <button id="gEnterSendBtn">Enter se send: ON</button>
+      <button id="gRoomModeBtn">Room banao / code se join karo</button>
+      <button id="gSettingsBtn">Settings</button>
       <button id="gSignOut">Sign out</button>
     </div>
     <div class="gsearch" id="gSearchBar" hidden><input id="gSearchInput" placeholder="Search…" autocomplete="off" /></div>
@@ -220,18 +219,9 @@ async function renderHome() {
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
   $("#gMenuBtn").onclick = () => $("#gMenu").hidden = !$("#gMenu").hidden;
-  $("#gProfileBtn").onclick = () => { $("#gMenu").hidden = true; renderProfile(); };
-  const esBtn = $("#gEnterSendBtn");
-  esBtn.textContent = "Enter se send: " + (localStorage.getItem("gchat_enter_send") === "0" ? "OFF" : "ON");
-  esBtn.onclick = () => {
-    const cur = localStorage.getItem("gchat_enter_send") !== "0";
-    localStorage.setItem("gchat_enter_send", cur ? "0" : "1");
-    esBtn.textContent = "Enter se send: " + (cur ? "OFF" : "ON");
-    toast(cur ? "Ab Enter nayi line banayega" : "Ab Enter message bhejega ✓");
-  };
   $("#gStarredBtn").onclick = () => { $("#gMenu").hidden = true; renderStarred(); };
-  $("#gWallBtn").onclick = () => { $("#gMenu").hidden = true; renderWallpaper(); };
-  $("#gBlockedBtn").onclick = () => { $("#gMenu").hidden = true; renderBlocked(); };
+  $("#gRoomModeBtn").onclick = () => { $("#gMenu").hidden = true; openRoomMode(); };
+  $("#gSettingsBtn").onclick = () => { $("#gMenu").hidden = true; renderSettings(); };
   $("#gSearchBtn").onclick = () => { const b = $("#gSearchBar"); b.hidden = !b.hidden; if (!b.hidden) $("#gSearchInput").focus(); };
   const kr = $("#gKeyReset");
   if (kr) kr.onclick = resetDeviceKey;
@@ -356,6 +346,7 @@ async function loadContacts() {
   if (S.accessToken) {
     try {
       const r = await fetch("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,phoneNumbers,photos&pageSize=1000&sortOrder=FIRST_NAME_ASCENDING", { headers: { Authorization: "Bearer " + S.accessToken } });
+      if (r.status === 401 || r.status === 403) return null;
       if (r.ok) {
         const j = await r.json();
         list = (j.connections || []).map(c => ({
@@ -369,6 +360,16 @@ async function loadContacts() {
   }
   S.contacts = list;
   return list;
+}
+
+async function connectContacts() {
+  try {
+    const res = await signInWithPopup(auth, contactsProvider);
+    const cred = GoogleAuthProvider.credentialFromResult(res);
+    if (cred && cred.accessToken) { S.accessToken = cred.accessToken; sessionStorage.setItem("gchat_token", cred.accessToken); }
+    S.contacts = null;
+    renderContacts();
+  } catch (e) { if (e && e.code !== "auth/popup-closed-by-user") toast("Contacts permission nahi mili"); }
 }
 
 async function renderContacts() {
@@ -390,6 +391,15 @@ async function renderContacts() {
     openChat(ds.data().uid);
   };
   const contacts = await loadContacts();
+  if (contacts === null) {
+    $("#gContactCount").textContent = "Contacts off hain";
+    $("#gContactList").innerHTML =
+      `<button class="gchatrow" data-uid="${S.user.uid}">${avatarHtml({ photoURL: S.user.photoURL, name: S.user.name || "Aap" }, 44)}<span class="grow-main"><span class="grow-top"><b>Message yourself</b></span><span class="grow-sub"><span class="gprev">Notes, links, photos — khud ke liye</span></span></span></button>` +
+      `<div class="gempty"><p class="muted">Google contacts dikhane ke liye alag se permission chahiye.</p><button class="gbtn" id="gConnectContacts">Google contacts jodo</button><p class="muted" style="margin-top:10px">Ya upar Gmail address se seedha add karo.</p></div>`;
+    document.querySelectorAll("#gContactList .gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.uid));
+    $("#gConnectContacts").onclick = connectContacts;
+    return;
+  }
   const byEmail = {};
   await Promise.all(contacts.filter(c => c.email).map(async c => {
     try { const h = await sha256hex(c.email); const ds = await getDoc(doc(db, "directory", h)); if (ds.exists()) byEmail[c.email] = { uid: ds.data().uid }; } catch (e) {}
@@ -512,10 +522,12 @@ function renderChat() {
     <main class="gmsgs" id="gMsgs"></main>
     <div class="greplybar" id="gReplyBar" hidden><span class="greplyinfo"><b id="gReplyName"></b><span id="gReplyText"></span></span><button class="gicon dark" id="gReplyCancel" aria-label="Cancel reply"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <footer class="gcomposer">
-      <button class="gicon dark" id="gEmoji" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 14a5.2 5.2 0 007 0"/></svg></button>
-      <button class="gicon dark" id="gCam" aria-label="Camera"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1V8a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
-      <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
-      <textarea id="gInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
+      <div class="ginputpill">
+        <button class="gicon dark" id="gEmoji" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 14a5.2 5.2 0 007 0"/></svg></button>
+        <textarea id="gInput" rows="1" placeholder="Message" autocomplete="off" enterkeyhint="send"></textarea>
+        <button class="gicon dark" id="gAttach" aria-label="Photo"><svg viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.6 4.6 0 01-6.5-6.5l8-8a3 3 0 014.3 4.3l-8 8a1.4 1.4 0 01-2-2l7-7"/></svg></button>
+        <button class="gicon dark" id="gCam" aria-label="Camera"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1V8a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
+      </div>
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
@@ -566,7 +578,7 @@ function renderChat() {
     inp.focus(); inp.dispatchEvent(new Event("input"));
   };
   document.addEventListener("click", e => { if (!panel.hidden && !e.target.closest("#gEmojiPanel") && !e.target.closest("#gEmoji")) panel.hidden = true; });
-  const syncComposerBtns = () => { const has = $("#gInput").value.trim().length > 0; $("#gSend").hidden = !has; $("#gMic").hidden = has; };
+  const syncComposerBtns = () => { const has = $("#gInput").value.trim().length > 0; $("#gSend").hidden = !has; $("#gMic").hidden = has; const comp = document.querySelector(".gcomposer"); if (comp) comp.classList.toggle("typing", has); };
   const autoGrow = () => { const t = $("#gInput"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 110) + "px"; };
   $("#gInput").addEventListener("input", () => { syncComposerBtns(); autoGrow(); });
   syncComposerBtns();
@@ -664,6 +676,62 @@ async function blockByChatId(cid) {
   await toggleBlock(uid);
   toast("Block kar diya 🚫");
 }
+function openRoomMode() {
+  hideGApp();
+  const lobby = $("#lobby");
+  if (lobby && !$("#gBackToChats")) {
+    const back = document.createElement("button");
+    back.id = "gBackToChats"; back.className = "gbtn gbackchats";
+    back.textContent = "← Chats pe wapas (Google mode)";
+    back.onclick = () => { back.remove(); showGApp(); };
+    lobby.prepend(back);
+  }
+}
+
+function renderSettings() {
+  S.screen = "settings";
+  const enterOn = localStorage.getItem("gchat_enter_send") !== "0";
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Settings</b></header>
+    <div class="gchatlist">
+      <button class="gchatrow" id="gSetProfile">${avatarHtml({ photoURL: S.user.photoURL, name: S.user.name || "Aap" }, 48)}<span class="grow-main"><span class="grow-top"><b>${esc(S.user.name || "Profile")}</b></span><span class="grow-sub"><span class="gprev">${esc(S.about || "Hey there! Rahul Share pe hoon 👋")}</span></span></span></button>
+      <button class="gchatrow" id="gSetWall"><span class="grow-main"><span class="grow-top"><b>🎨 Chat wallpaper</b></span><span class="grow-sub"><span class="gprev">Chat background badlo</span></span></span></button>
+      <button class="gchatrow" id="gSetEnterSend"><span class="grow-main"><span class="grow-top"><b>↩️ Enter se send</b></span><span class="grow-sub"><span class="gprev" id="gEnterState">${enterOn ? "ON — Enter message bhejega" : "OFF — Enter nayi line banayega"}</span></span></span></button>
+      <button class="gchatrow" id="gSetBlocked"><span class="grow-main"><span class="grow-top"><b>🚫 Blocked users</b></span><span class="grow-sub"><span class="gprev">${(S.blocked || []).length} blocked</span></span></span></button>
+      <button class="gchatrow" id="gSetSecurity"><span class="grow-main"><span class="grow-top"><b>🔐 Security</b></span><span class="grow-sub"><span class="gprev">Encryption aur device key</span></span></span></button>
+    </div>
+  </div>`;
+  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  $("#gSetProfile").onclick = renderProfile;
+  $("#gSetWall").onclick = renderWallpaper;
+  $("#gSetBlocked").onclick = renderBlocked;
+  $("#gSetSecurity").onclick = renderSecurity;
+  $("#gSetEnterSend").onclick = () => {
+    const cur = localStorage.getItem("gchat_enter_send") !== "0";
+    localStorage.setItem("gchat_enter_send", cur ? "0" : "1");
+    $("#gEnterState").textContent = cur ? "OFF — Enter nayi line banayega" : "ON — Enter message bhejega";
+    toast(cur ? "Ab Enter nayi line banayega" : "Ab Enter message bhejega ✓");
+  };
+}
+
+function renderSecurity() {
+  S.screen = "security";
+  const foreign = S.foreignKey || localStorage.getItem("gchat_force_foreign");
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Security</b></header>
+    <div class="gchatlist" style="padding:16px">
+      <p>🔒 Chats end-to-end encrypted hain. Text, photos aur voice notes sirf chat mein shaamil logon ke devices pe khulte hain.</p>
+      <p class="muted">Har device ki apni encryption key hoti hai. Naye device pe purane encrypted messages tab tak nahi khulte jab tak us device ko main na banaya jaye.</p>
+      <p>${foreign ? "⚠️ Ye device abhi main device nahi hai — ispe purane encrypted messages nahi khulenge." : "✅ Ye device main device hai — iski key se messages khulte hain."}</p>
+      ${foreign ? `<button class="gbtn" id="gSecKeyReset">Is device ko main banao</button>` : ""}
+    </div>
+  </div>`;
+  $("#gBack").onclick = renderSettings;
+  const kr = $("#gSecKeyReset"); if (kr) kr.onclick = resetDeviceKey;
+}
+
 async function renderBlocked() {
   S.screen = "blocked";
   const list = [];

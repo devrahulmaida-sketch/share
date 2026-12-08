@@ -696,7 +696,8 @@ function renderBubbles() {
   applyWallpaper();
   let lastDay = "";
   const peerReadMs = (S.chatLive && S.chatLive.readBy && S.chatLive.readBy[S.openChat.peerUid] && S.chatLive.readBy[S.openChat.peerUid].toMillis()) || 0;
-  el.innerHTML = S.msgs.map(x => {
+  const delMe = new Set(JSON.parse(localStorage.getItem("gchat_delme_" + S.openChat.cid) || "[]"));
+  el.innerHTML = S.msgs.filter(x => !delMe.has(x.id)).map(x => {
     const day = new Date(x.ts).toDateString();
     let sep = day !== lastDay ? `<div class="gday"><span>${fmtDayLabel(x.ts)}</span></div>` : "";
     lastDay = day;
@@ -754,7 +755,7 @@ function renderBubbles() {
     ctx.dataset.mid = b.dataset.mid;
     ctx.dataset.ts = b.dataset.ts;
     const mine2 = m.from === S.user.uid;
-    $("#gCtxDelete").hidden = !mine2 || m.deleted;
+    $("#gCtxDelete").hidden = m.deleted;
     $("#gCtxReply").hidden = m.deleted;
     $("#gCtxFwd").hidden = m.deleted;
     $("#gCtxStar").hidden = m.deleted;
@@ -832,7 +833,31 @@ function renderBubbles() {
     else updateDoc(cref2, { pinnedMid: mid }).then(() => toast("Message pin ho gaya 📌")).catch(() => toast("Pin nahi hua"));
   };
 
-  $("#gCtxDelete").onclick = () => { ctx.hidden = true; deleteMsg(ctx.dataset.mid, +ctx.dataset.ts); };
+  $("#gCtxDelete").onclick = () => {
+    const mid = ctx.dataset.mid, ts = +ctx.dataset.ts;
+    const m = S.msgs.find(mm => mm.id === mid);
+    ctx.hidden = true;
+    if (!m) return;
+    const card = $("#gInfoCard");
+    const mine3 = m.from === S.user.uid;
+    card.innerHTML = `<div class="ginfobody"><b>Delete message?</b>
+      ${mine3 ? '<button class="gbtn" id="gDelEveryone" style="align-self:stretch">Delete for everyone</button>' : ""}
+      <button class="gbtn" id="gDelMe" style="align-self:stretch">Delete for me</button>
+      <button class="gbtn ghost" id="gDelCancel" style="align-self:stretch">Cancel</button></div>`;
+    card.hidden = false;
+    $("#gDelCancel").onclick = () => { card.hidden = true; };
+    card.onclick = e => { if (e.target === card) card.hidden = true; };
+    $("#gDelMe").onclick = () => {
+      card.hidden = true;
+      const k = "gchat_delme_" + S.openChat.cid;
+      const arr = JSON.parse(localStorage.getItem(k) || "[]");
+      if (!arr.includes(mid)) arr.push(mid);
+      localStorage.setItem(k, JSON.stringify(arr));
+      renderBubbles();
+      toast("Message hataya (sirf tumhare liye)");
+    };
+    if (mine3) $("#gDelEveryone").onclick = () => { card.hidden = true; deleteMsg(mid, ts); };
+  };
   $("#gCtxInfo").onclick = () => {
     const m = S.msgs.find(mm => mm.id === ctx.dataset.mid);
     ctx.hidden = true;

@@ -180,6 +180,8 @@ async function renderHome() {
   const blockedSet = new Set(S.blocked || []);
   const hiddenMap = S.hidden || {};
   const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.c.members.find(u => u !== S.user.uid)) && !(hiddenMap[r.cid] && r.lastMs <= hiddenMap[r.cid]));
+  const totalUn = vrows.reduce((n, r) => n + (r.unreadN || (r.manual ? 1 : 0)), 0);
+  document.title = totalUn ? `(${totalUn > 99 ? "99+" : totalUn}) Rahul Share` : "Rahul Share";
   root().innerHTML = `
   <div class="gpage">
     <header class="ghead"><b class="gtitle">Rahul Share</b>
@@ -580,7 +582,7 @@ function renderChat() {
   S.clearReply = clearReply;
   S.setReply = x => {
     const t = x.m ? (x.m.kind === "image" ? "📷 " + (x.m.caption || "Photo") : x.m.kind === "audio" ? "🎤 Voice message" : (x.m.text || "").slice(0, 90)) : "";
-    S.reply = { name: x.from === S.user.uid ? "Tum" : (S.openChat.peer.name || "Dost"), t };
+    S.reply = { name: x.from === S.user.uid ? "Tum" : (S.openChat.peer.name || "Dost"), t, id: x.id };
     $("#gReplyName").textContent = S.reply.name;
     $("#gReplyText").textContent = t;
     $("#gReplyBar").hidden = false;
@@ -710,7 +712,7 @@ function renderBubbles() {
     <div class="gbubble ${mine ? "me" : "them"}" data-mid="${x.id}" data-ts="${x.ts}">
       ${(() => { const ev = Object.values(x.reactions || {}); return ev.length ? `<span class="greaction">${[...new Set(ev)].join("")}${ev.length > 1 ? " " + ev.length : ""}</span>` : ""; })()}
       ${x.m && x.m.fwd ? '<div class="gfwd">↪ Forwarded</div>' : ""}
-      ${x.m && x.m.r ? `<div class="gquote"><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
+      ${x.m && x.m.r ? `<div class="gquote"${x.m.r.id ? ` data-qid="${esc(x.m.r.id)}"` : ""}><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
       ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />${x.m.caption ? `<span class="gcap">${fmtText(x.m.caption)}</span>` : ""}` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${fmtText(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${x.stars && x.stars[S.user.uid] ? '<span class="gstar">★</span> ' : ""}${fmtTime(x.ts)}${ticks}</span>
     </div>`;
@@ -813,6 +815,12 @@ function renderBubbles() {
     if (m) showMsgInfo(m);
   };
   el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
+    const qq = b.querySelector(".gquote[data-qid]");
+    if (qq) qq.onclick = e => {
+      e.stopPropagation();
+      const t = el.querySelector('.gbubble[data-mid="' + qq.dataset.qid + '"]');
+      if (t) { t.scrollIntoView({ block: "center" }); t.classList.add("hlcur"); setTimeout(() => t.classList.remove("hlcur"), 1600); }
+    };
     b.onclick = e => {
       if (!S.selecting) return;
       e.preventDefault();
@@ -1160,7 +1168,7 @@ async function previewImage(file) {
 
 async function sendPayload(obj) {
   const { cid, peerUid, peer } = S.openChat;
-  if (S.reply) { obj.r = { n: S.reply.name, t: S.reply.t }; if (S.clearReply) S.clearReply(); }
+  if (S.reply) { obj.r = { n: S.reply.name, t: S.reply.t, id: S.reply.id }; if (S.clearReply) S.clearReply(); }
   if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
   const key = await dmKey(S.priv, peer.pubKey, S.user.uid, peerUid);
   const { iv, ct } = await encMsg(key, obj);

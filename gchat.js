@@ -212,7 +212,7 @@ async function renderHome() {
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
-    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button><button id="gMunreadBtn">Mark as unread</button><button id="gDelChatBtn">Delete chat</button></div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button><button id="gMunreadBtn">Mark as unread</button><button id="gMreadBtn">Mark as read</button><button id="gDelChatBtn">Delete chat</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -244,6 +244,7 @@ async function renderHome() {
     $("#gBlockBtn").style.display = row.dataset.peer === S.user.uid ? "none" : "";
     $("#gPinBtn").textContent = (S.pinned || []).includes(row.dataset.cid) ? "Unpin chat" : "Pin chat";
     $("#gArchBtn").textContent = (S.archived || []).includes(row.dataset.cid) ? "Unarchive chat" : "Archive chat";
+    $("#gMreadBtn").style.display = row.querySelector(".gunread") ? "" : "none";
     hctx.hidden = false;
     const page = row.closest(".gpage").getBoundingClientRect();
     const cx = Math.min(Math.max(x - page.left, 8), Math.max(8, page.width - hctx.offsetWidth - 8));
@@ -256,6 +257,7 @@ async function renderHome() {
   $("#gClearBtn").onclick = () => { hctx.hidden = true; clearChatByCid(hctx.dataset.cid); };
   $("#gDelChatBtn").onclick = () => { hctx.hidden = true; deleteChatByCid(hctx.dataset.cid); };
   $("#gMunreadBtn").onclick = () => { hctx.hidden = true; localStorage.setItem("gchat_munread_" + hctx.dataset.cid, "1"); renderHome(); };
+  $("#gMreadBtn").onclick = () => { hctx.hidden = true; markRead(hctx.dataset.cid); renderHome(); };
   const archRow = $("#gArchRow");
   if (archRow) archRow.onclick = () => renderArchived();
   if (!S.homeCtxHooked) {

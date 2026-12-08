@@ -485,7 +485,7 @@ function renderChat() {
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
-    <div class="gctxmenu" id="gChatMenu" hidden><button id="gExportBtn">Export chat</button></div>
+    <div class="gctxmenu" id="gChatMenu" hidden><button id="gCmContact">View contact</button><button id="gCmMedia">Media</button><button id="gCmWall">Wallpaper</button><button id="gExportBtn">Export chat</button><button id="gCmClear">Clear chat</button></div>
     <div class="gemojipanel" id="gEmojiPanel" hidden></div>
     <button class="gscrolldown" id="gScrollDown" hidden aria-label="Scroll to bottom"><svg viewBox="0 0 24 24"><path d="M12 16l-6-6h12z"/></svg></button>
     <input id="gPhoto" type="file" accept="image/*" hidden />
@@ -501,6 +501,10 @@ function renderChat() {
   $("#gHeadInfo").onclick = () => { if (!S.selecting) renderPeerInfo(); };
   $("#gChatMenuBtn").onclick = e => { e.stopPropagation(); const m = $("#gChatMenu"); m.hidden = !m.hidden; };
   $("#gExportBtn").onclick = () => { $("#gChatMenu").hidden = true; exportChat(); };
+  $("#gCmContact").onclick = () => { $("#gChatMenu").hidden = true; renderPeerInfo(); };
+  $("#gCmMedia").onclick = () => { $("#gChatMenu").hidden = true; renderPeerMedia(); };
+  $("#gCmWall").onclick = () => { $("#gChatMenu").hidden = true; renderWallpaper(); };
+  $("#gCmClear").onclick = () => { $("#gChatMenu").hidden = true; if (S.openChat) clearChatByCid(S.openChat.cid); };
   if (!S.chatMenuHooked) { S.chatMenuHooked = true; document.addEventListener("click", e => { const m = $("#gChatMenu"); if (m && !m.hidden && !e.target.closest("#gChatMenu") && !e.target.closest("#gChatMenuBtn")) m.hidden = true; }); }
   $("#gSend").onclick = sendText;
   $("#gMic").onclick = toggleVoice;
@@ -593,7 +597,7 @@ async function clearChatByCid(cid) {
     await updateDoc(doc(db, "chats", cid), { lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
     toast("Chat clear ho gaya ✓");
   } catch (e) { toast("Clear nahi hua"); }
-  renderHome();
+  if (S.screen !== "chat") renderHome();
 }
 async function deleteChatByCid(cid) {
   const ok = confirm("Ye chat tumhari list se hat jayegi. Naya message aane pe chat wapas aa jayegi. Delete karein?");
@@ -653,7 +657,7 @@ function renderWallpaper() {
     <div class="gwalls">${opts.map(o => `<button class="gwall${cur === o[0] ? " sel" : ""}" data-wall="${o[0]}">${o[2] ? `<span class="gswatch" style="background:${o[2]}"></span>` : `<span class="gswatch gdoodle"></span>`}<span>${o[1]}</span></button>`).join("")}</div>
     <p class="muted" style="padding:0 16px">Wallpaper sirf is device pe lagta hai.</p>
   </div>`;
-  $("#gBack").onclick = () => { S.screen = "home"; renderHome(); };
+  $("#gBack").onclick = () => { if (S.openChat) openChat(S.openChat.peerUid); else { S.screen = "home"; renderHome(); } };
   document.querySelectorAll(".gwall").forEach(b => b.onclick = () => {
     if (b.dataset.wall === "default") localStorage.removeItem("gchat_wall"); else localStorage.setItem("gchat_wall", b.dataset.wall);
     renderWallpaper();

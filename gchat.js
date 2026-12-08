@@ -84,6 +84,7 @@ const S = {
 const chatIdFor = (a, b) => [a, b].sort().join("_");
 const peerUidOf = (c, myUid) => c.members.find(u => u !== myUid) ?? myUid;
 const SELF_NAME = "Message yourself (You)";
+async function sha256hex(str) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
 
 function toast(msg) {
   let t = $("#gtoast");
@@ -127,8 +128,10 @@ function manualUnread(cid) { return localStorage.getItem("gchat_munread_" + cid)
 
 async function peerOf(uid) {
   if (S.peers[uid]) return S.peers[uid];
-  const snap = await getDoc(doc(db, "users", uid));
-  S.peers[uid] = snap.exists() ? snap.data() : { name: "Unknown", email: "" };
+  let data = null;
+  try { const snap = await getDoc(doc(db, "profiles", uid)); if (snap.exists()) data = snap.data(); } catch (e) {}
+  if (!data) { try { const snap = await getDoc(doc(db, "users", uid)); if (snap.exists()) data = snap.data(); } catch (e) {} }
+  S.peers[uid] = data || { name: "Unknown", email: "" };
   return S.peers[uid];
 }
 async function togglePin(cid) {
@@ -342,6 +345,7 @@ function renderProfile() {
     const v = prompt("Tumhara About / status:", cur);
     if (v == null) return;
     const about = v.trim().slice(0, 139) || "Hey there! Rahul Share pe hoon 👋";
+    updateDoc(doc(db, "profiles", S.user.uid), { about }).catch(() => {});
     updateDoc(doc(db, "users", S.user.uid), { about }).then(() => { S.about = about; renderProfile(); toast("About update ho gaya ✓"); }).catch(() => toast("Save nahi hua"));
   };
 }
@@ -380,23 +384,22 @@ async function renderContacts() {
   $("#gManualAdd").onclick = async () => {
     const email = $("#gManualEmail").value.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Sahi Gmail address daalo");
-    const q1 = query(collection(db, "users"), where("email", "==", email), limit(1));
-    const snap = await getDocs(q1);
-    if (snap.empty) return toast("Ye Gmail abhi Rahul Share pe nahi hai");
-    openChat(snap.docs[0].id);
+    const h = await sha256hex(email);
+    const ds = await getDoc(doc(db, "directory", h)).catch(() => null);
+    if (!ds || !ds.exists()) return toast("Ye Gmail abhi Rahul Share pe nahi hai");
+    openChat(ds.data().uid);
   };
-  const [contacts, usersSnap] = await Promise.all([loadContacts(), getDocs(collection(db, "users"))]);
+  const contacts = await loadContacts();
   const byEmail = {};
-  usersSnap.forEach(d => { const u = d.data(); if (u.email) byEmail[u.email.toLowerCase()] = { uid: d.id, ...u }; });
+  await Promise.all(contacts.filter(c => c.email).map(async c => {
+    try { const h = await sha256hex(c.email); const ds = await getDoc(doc(db, "directory", h)); if (ds.exists()) byEmail[c.email] = { uid: ds.data().uid }; } catch (e) {}
+  }));
   const onApp = [], offApp = [];
   for (const c of contacts) {
     if (c.email && c.email === S.user.email.toLowerCase()) continue;
     (c.email && byEmail[c.email] ? onApp : offApp).push({ ...c, onUid: c.email && byEmail[c.email] && byEmail[c.email].uid });
   }
-  // registered users not in contacts (e.g. already chatting)
-  const contactEmails = new Set(contacts.map(c => c.email));
-  const extraUsers = Object.entries(byEmail).filter(([e, u]) => u.uid !== S.user.uid && !contactEmails.has(e)).map(([e, u]) => ({ name: u.name, email: e, photo: u.photoURL || "", onUid: u.uid }));
-  $("#gContactCount").textContent = `${onApp.length + extraUsers.length} on Rahul Share · ${contacts.length} contacts`;
+  $("#gContactCount").textContent = `${onApp.length} on Rahul Share · ${contacts.length} contacts`;
   const row = (c, on) => `
     <button class="gchatrow" ${on ? `data-uid="${c.onUid}"` : "data-off=1"}>
       ${avatarHtml({ photoURL: c.photo, name: c.name || c.email || c.phone }, 44)}
@@ -406,7 +409,7 @@ async function renderContacts() {
     </button>`;
   $("#gContactList").innerHTML =
     `<button class="gchatrow" data-uid="${S.user.uid}">${avatarHtml({ photoURL: S.user.photoURL, name: S.user.name || "Aap" }, 44)}<span class="grow-main"><span class="grow-top"><b>Message yourself</b></span><span class="grow-sub"><span class="gprev">Notes, links, photos — khud ke liye</span></span></span></button>` +
-    (onApp.length + extraUsers.length ? `<div class="gsechead">Rahul Share pe hain</div>${onApp.map(c => row(c, true)).join("")}${extraUsers.map(c => row(c, true)).join("")}` : "") +
+    (onApp.length ? `<div class="gsechead">Rahul Share pe hain</div>${onApp.map(c => row(c, true)).join("")}` : "") +
     (offApp.length ? `<div class="gsechead">Abhi Rahul Share pe nahi</div>${offApp.map(c => row(c, false)).join("")}` : "") +
     (!contacts.length ? `<div class="gempty"><p class="muted">Google contacts nahi mil sake. Upar Gmail address se add karo.</p></div>` : "");
   document.querySelectorAll("#gContactList .gchatrow").forEach(r => r.onclick = () => {
@@ -433,23 +436,23 @@ function updatePeerStatus() {
 }
 
 async function openChat(peerUid) {
-  const peer = await peerOf(peerUid);
   const cid = chatIdFor(S.user.uid, peerUid);
-  S.openChat = { cid, peerUid, peer };
-  S.selecting = false;
-  S.selected = new Set();
-  S.unreadFrom = readTs(cid);
-  renderChat();
   const cref = doc(db, "chats", cid);
   let csnap = null;
   try { csnap = await getDoc(cref); } catch (e) { csnap = null; }
   if (!csnap || !csnap.exists()) {
     await setDoc(cref, { members: [S.user.uid, peerUid].sort(), createdAt: serverTimestamp(), lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
   }
+  const peer = await peerOf(peerUid);
+  S.openChat = { cid, peerUid, peer };
+  S.selecting = false;
+  S.selected = new Set();
+  S.unreadFrom = readTs(cid);
+  renderChat();
   if (S.unsubMsgs) S.unsubMsgs();
   const mq = query(collection(db, "chats", cid, "msgs"), orderBy("ts", "asc"), limit(200));
   if (S.unsubPeer) S.unsubPeer();
-  S.unsubPeer = onSnapshot(doc(db, "users", peerUid), d => { S.peerLive = d.exists() ? d.data() : null; updatePeerStatus(); });
+  S.unsubPeer = onSnapshot(doc(db, "profiles", peerUid), d => { S.peerLive = d.exists() ? d.data() : null; updatePeerStatus(); });
   if (S.unsubChatDoc) S.unsubChatDoc();
   S.unsubChatDoc = onSnapshot(doc(db, "chats", cid), d => {
     const prevRead = S.chatLive && S.chatLive.readBy && S.chatLive.readBy[peerUid];
@@ -1228,8 +1231,6 @@ function renderPeerInfo() {
 async function doForward(mid, targetUid, silent) {
   const m = S.msgs.find(mm => mm.id === mid);
   if (!m || !m.m) return;
-  const peer = await peerOf(targetUid);
-  if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
   const cid = chatIdFor(S.user.uid, targetUid);
   const cref = doc(db, "chats", cid);
   let csnap = null;
@@ -1237,6 +1238,8 @@ async function doForward(mid, targetUid, silent) {
   if (!csnap || !csnap.exists()) {
     await setDoc(cref, { members: [S.user.uid, targetUid].sort(), createdAt: serverTimestamp(), lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
   }
+  const peer = await peerOf(targetUid);
+  if (!peer.pubKey) return toast("Is user ne abhi tak app nahi khola, key nahi mili");
   const obj = { kind: m.m.kind, fwd: true };
   if (m.m.kind === "text") obj.text = m.m.text;
   else if (m.m.kind === "image") { obj.dataUrl = m.m.dataUrl; if (m.m.caption) obj.caption = m.m.caption; }
@@ -1345,13 +1348,17 @@ async function afterSignIn(result) {
   if (!existingPub) profile.pubKey = jwkPub;
   else S.foreignKey = !["kty", "crv", "x", "y"].every(k => existingPub[k] === jwkPub[k]);
   await setDoc(doc(db, "users", S.user.uid), profile, { merge: true });
+  const prof = { name: profile.name, email: profile.email, photoURL: profile.photoURL, pubKey: existingPub || jwkPub, updatedAt: serverTimestamp() };
+  if (udocPre.exists() && udocPre.data().about) prof.about = udocPre.data().about;
+  setDoc(doc(db, "profiles", S.user.uid), prof, { merge: true }).catch(() => {});
+  if (profile.email) sha256hex(profile.email).then(h => setDoc(doc(db, "directory", h), { uid: S.user.uid, updatedAt: serverTimestamp() }, { merge: true })).catch(() => {});
   const udoc = udocPre;
   S.about = (udoc.exists() && udoc.data().about) || "";
   S.blocked = (udoc.exists() && udoc.data().blocked) || [];
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];
   S.archived = (udoc.exists() && udoc.data().archived) || [];
   S.hidden = (udoc.exists() && udoc.data().hidden) || {};
-  const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});
+  const beat = () => { updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {}); updateDoc(doc(db, "profiles", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {}); };
   beat();
   clearInterval(S.beatTimer);
   S.beatTimer = setInterval(() => { if (!document.hidden) beat(); }, 25000);

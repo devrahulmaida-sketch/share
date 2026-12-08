@@ -167,7 +167,8 @@ async function renderHome() {
   const archSet = new Set(S.archived || []);
   const archN = rows.filter(r => archSet.has(r.cid)).length;
   const blockedSet = new Set(S.blocked || []);
-  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.c.members.find(u => u !== S.user.uid)));
+  const hiddenMap = S.hidden || {};
+  const vrows = rows.filter(r => !archSet.has(r.cid) && !blockedSet.has(r.c.members.find(u => u !== S.user.uid)) && !(hiddenMap[r.cid] && r.lastMs <= hiddenMap[r.cid]));
   root().innerHTML = `
   <div class="gpage">
     <header class="ghead"><b class="gtitle">Rahul Share</b>
@@ -194,7 +195,7 @@ async function renderHome() {
         `<div class="gempty"><p>Abhi koi chat nahi.</p><p class="muted">Neeche 💬 dabao aur Google contacts me se kisi se baat shuru karo.</p></div>`}
     </div>
     <button class="gfab" id="gFab" aria-label="New chat"><svg viewBox="0 0 24 24" class="fill"><path d="M4 4h16a1 1 0 011 1v11a1 1 0 01-1 1H8l-4 4z"/><path d="M8 9h8M8 12.5h5" stroke="#075e54" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
-    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button></div>
+    <div class="gctxmenu" id="gHomeCtx" hidden><button id="gPinBtn">Pin chat</button><button id="gArchBtn">Archive chat</button><button id="gBlockBtn">Block user</button><button id="gClearBtn">Clear chat</button><button id="gDelChatBtn">Delete chat</button></div>
   </div>`;
   $("#gFab").onclick = () => renderContacts();
   $("#gSignOut").onclick = async () => { await signOut(auth); };
@@ -227,6 +228,7 @@ async function renderHome() {
   $("#gBlockBtn").onclick = () => { hctx.hidden = true; blockByChatId(hctx.dataset.cid); };
   $("#gArchBtn").onclick = () => { hctx.hidden = true; toggleArchive(hctx.dataset.cid); };
   $("#gClearBtn").onclick = () => { hctx.hidden = true; clearChatByCid(hctx.dataset.cid); };
+  $("#gDelChatBtn").onclick = () => { hctx.hidden = true; deleteChatByCid(hctx.dataset.cid); };
   const archRow = $("#gArchRow");
   if (archRow) archRow.onclick = () => renderArchived();
   if (!S.homeCtxHooked) {
@@ -479,7 +481,7 @@ function renderChat() {
       <button class="gsend" id="gSend" aria-label="Send" hidden><svg viewBox="0 0 24 24" class="fill"><path d="M3 20.5V3.5L21.5 12z"/></svg></button>
       <button class="gsend" id="gMic" aria-label="Voice message"><svg viewBox="0 0 24 24" class="fill"><path d="M12 2a3 3 0 00-3 3v6a3 3 0 106 0V5a3 3 0 00-3-3zM5 11a7 7 0 006 6.93V20h2v-2.07A7 7 0 0019 11h-2a5 5 0 01-10 0z"/></svg></button>
     </footer>
-    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxSelect">Select</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
+    <div class="gctxmenu" id="gCtxMenu" hidden><button id="gCtxReact">React</button><button id="gCtxReply">Reply</button><button id="gCtxSelect">Select</button><button id="gCtxFwd">Forward</button><button id="gCtxStar">Star</button><button id="gCtxCopy">Copy</button><button id="gCtxInfo">Info</button><button id="gCtxDelete">Delete</button></div>
     <div class="greactbar" id="gReactBar" hidden></div>
     <div class="ginfocard" id="gInfoCard" hidden></div>
     <div class="ginfocard" id="gFwdCard" hidden></div>
@@ -591,6 +593,17 @@ async function clearChatByCid(cid) {
     await updateDoc(doc(db, "chats", cid), { lastAt: null, lastFrom: null, lastIv: null, lastCt: null });
     toast("Chat clear ho gaya ✓");
   } catch (e) { toast("Clear nahi hua"); }
+  renderHome();
+}
+async function deleteChatByCid(cid) {
+  const ok = confirm("Ye chat tumhari list se hat jayegi. Naya message aane pe chat wapas aa jayegi. Delete karein?");
+  if (!ok) return;
+  S.hidden = S.hidden || {};
+  const now = Date.now();
+  S.hidden[cid] = now;
+  const upd = {}; upd["hidden." + cid] = now;
+  await updateDoc(doc(db, "users", S.user.uid), upd).catch(() => {});
+  toast("Chat delete ho gaya ✓");
   renderHome();
 }
 async function blockByChatId(cid) {
@@ -712,6 +725,7 @@ function renderBubbles() {
     $("#gCtxFwd").hidden = m.deleted;
     $("#gCtxStar").hidden = m.deleted;
     $("#gCtxStar").textContent = (m.stars && m.stars[S.user.uid]) ? "Unstar" : "Star";
+    $("#gCtxCopy").hidden = m.deleted || !m.m || m.m.kind !== "text";
     $("#gCtxInfo").hidden = !mine2 || m.deleted;
     $("#gCtxReact").hidden = m.deleted;
     ctx.hidden = false;
@@ -754,6 +768,13 @@ function renderBubbles() {
     const mid = ctx.dataset.mid;
     ctx.hidden = true;
     showForwardPicker([mid]);
+  };
+  $("#gCtxCopy").onclick = async () => {
+    const m = S.msgs.find(mm => mm.id === ctx.dataset.mid);
+    ctx.hidden = true;
+    if (m && m.m && m.m.text) {
+      try { await navigator.clipboard.writeText(m.m.text); toast("Copy ho gaya ✓"); } catch (e) { toast("Copy nahi hua"); }
+    }
   };
   $("#gCtxSelect").onclick = () => {
     const mid = ctx.dataset.mid;
@@ -1144,6 +1165,7 @@ async function afterSignIn(result) {
   S.blocked = (udoc.exists() && udoc.data().blocked) || [];
   S.pinned = (udoc.exists() && udoc.data().pinned) || [];
   S.archived = (udoc.exists() && udoc.data().archived) || [];
+  S.hidden = (udoc.exists() && udoc.data().hidden) || {};
   const beat = () => updateDoc(doc(db, "users", S.user.uid), { lastActive: serverTimestamp() }).catch(() => {});
   beat();
   clearInterval(S.beatTimer);

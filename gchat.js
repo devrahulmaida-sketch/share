@@ -416,6 +416,7 @@ async function renderContacts() {
 function updatePeerStatus() {
   const el = $("#gPeerStatus");
   if (!el || !S.openChat) return;
+  if (S.openChat.peerUid === S.user.uid) { el.textContent = S.openChat.peer.email || ""; el.classList.remove("typing"); return; }
   const t = S.chatLive && S.chatLive.typing && S.chatLive.typing[S.openChat.peerUid];
   if (t && Date.now() - t.toMillis() < 6000) {
     el.textContent = "typing…"; el.classList.add("typing");

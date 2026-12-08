@@ -942,16 +942,28 @@ async function showForwardPicker(mids) {
     const p = await peerOf(uid2);
     list.push({ uid: uid2, name: p.name || p.email || "Dost" });
   }
-  card.innerHTML = `<div class="ginfobody"><b>Forward to…</b>
+  const picked = new Set();
+  card.innerHTML = `<div class="ginfobody"><b>Forward to…</b> <span id="gFwdCount" style="opacity:.6;font-size:12px"></span>
     ${list.length ? list.map(x => `<button class="gbtn gfwdrow" data-uid="${x.uid}">${esc(x.name)}</button>`).join("") : '<p>Koi aur chat nahi hai abhi</p>'}
+    <button class="gbtn" id="gFwdSend" hidden>Send →</button>
     <button class="gbtn" id="gFwdClose">Cancel</button></div>`;
   card.hidden = false;
+  const sendBtn = $("#gFwdSend");
   $("#gFwdClose").onclick = () => { card.hidden = true; };
   card.onclick = e => { if (e.target === card) card.hidden = true; };
-  card.querySelectorAll(".gfwdrow").forEach(r => r.onclick = async () => {
-    card.hidden = true;
-    for (const mid of mids) await doForward(mid, r.dataset.uid);
+  card.querySelectorAll(".gfwdrow").forEach(r => r.onclick = () => {
+    const u = r.dataset.uid;
+    if (picked.has(u)) { picked.delete(u); r.style.background = ""; r.style.fontWeight = ""; }
+    else { picked.add(u); r.style.background = "rgba(37,211,102,.18)"; r.style.fontWeight = "700"; }
+    sendBtn.hidden = picked.size === 0;
+    $("#gFwdCount").textContent = picked.size ? `${picked.size} selected` : "";
   });
+  sendBtn.onclick = async () => {
+    card.hidden = true;
+    const n = picked.size;
+    for (const uid of picked) for (const mid of mids) await doForward(mid, uid, true);
+    toast(n > 1 ? `${n} chats pe forward ho gaya ✓` : "Forward ho gaya ✓");
+  };
 }
 
 function exitSel() {
@@ -1204,7 +1216,7 @@ function renderPeerInfo() {
   };
 }
 
-async function doForward(mid, targetUid) {
+async function doForward(mid, targetUid, silent) {
   const m = S.msgs.find(mm => mm.id === mid);
   if (!m || !m.m) return;
   const peer = await peerOf(targetUid);
@@ -1223,7 +1235,7 @@ async function doForward(mid, targetUid) {
   const { iv, ct } = await encMsg(key, obj);
   await addDoc(collection(db, "chats", cid, "msgs"), { from: S.user.uid, iv, ct, ts: serverTimestamp() });
   await updateDoc(cref, { lastAt: serverTimestamp(), lastFrom: S.user.uid, lastIv: iv, lastCt: ct });
-  toast("Forward ho gaya ✓");
+  if (!silent) toast("Forward ho gaya ✓");
 }
 
 async function sendText() {

@@ -713,7 +713,7 @@ function renderBubbles() {
       ${(() => { const ev = Object.values(x.reactions || {}); return ev.length ? `<span class="greaction">${[...new Set(ev)].join("")}${ev.length > 1 ? " " + ev.length : ""}</span>` : ""; })()}
       ${x.m && x.m.fwd ? '<div class="gfwd">↪ Forwarded</div>' : ""}
       ${x.m && x.m.r ? `<div class="gquote"${x.m.r.id ? ` data-qid="${esc(x.m.r.id)}"` : ""}><b>${esc(x.m.r.n || "")}</b><span>${esc(x.m.r.t || "")}</span></div>` : ""}
-      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />${x.m.caption ? `<span class="gcap">${fmtText(x.m.caption)}</span>` : ""}` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span></span>` : `<span>${fmtText(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
+      ${x.m ? (x.m.kind === "image" ? `<img class="gmsgimg" src="${esc(x.m.dataUrl)}" alt="photo" />${x.m.caption ? `<span class="gcap">${fmtText(x.m.caption)}</span>` : ""}` : x.m.kind === "audio" ? `<span class="gaudio"><span class="gplay">▶</span><audio controls preload="metadata" src="${esc(x.m.dataUrl)}"></audio><span class="gdur">${x.m.dur || 0}s</span><button class="gspeed" type="button">1x</button></span>` : `<span>${fmtText(x.m.text || "")}</span>`) : '<span class="muted">[decrypt nahi hua]</span>'}
       <span class="gmeta">${x.stars && x.stars[S.user.uid] ? '<span class="gstar">★</span> ' : ""}${fmtTime(x.ts)}${ticks}</span>
     </div>`;
   }).join("");
@@ -815,6 +815,17 @@ function renderBubbles() {
     if (m) showMsgInfo(m);
   };
   el.querySelectorAll(".gbubble[data-mid]").forEach(b => {
+    const au = b.querySelector(".gaudio");
+    if (au) {
+      const a = au.querySelector("audio"), sp = au.querySelector(".gspeed");
+      if (a && sp) sp.onclick = e => {
+        e.stopPropagation();
+        const rates = [1, 1.5, 2];
+        const i = (rates.indexOf(a.playbackRate) + 1) % rates.length;
+        a.playbackRate = rates[i];
+        sp.textContent = rates[i] + "x";
+      };
+    }
     const qq = b.querySelector(".gquote[data-qid]");
     if (qq) qq.onclick = e => {
       e.stopPropagation();

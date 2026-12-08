@@ -464,8 +464,8 @@ function renderChat() {
   root().innerHTML = `
   <div class="gpage gchatpage">
     <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-      ${avatarHtml(p, 38)}
-      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button></header>
+      <span class="gheadtap" id="gHeadInfo" role="button" aria-label="Contact info">${avatarHtml(p, 38)}
+      <span class="gheadtext"><b>${esc(p.name || p.email)}</b><small id="gPeerStatus">${esc(p.email || "")}</small></span></span><button class="gicon" id="gDmSearchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg></button></header>
     <div class="gencnote">🔒 Messages end-to-end encrypted hain. Sirf tum dono padh sakte ho.</div>
     <div class="gdmsearch" id="gDmSearch" hidden><input id="gDmSearchInput" placeholder="Chat mein search…" autocomplete="off" /><span class="gdmcount" id="gDmCount"></span><button class="gicon dark" id="gDmPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="gicon dark" id="gDmNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
     <main class="gmsgs" id="gMsgs"></main>
@@ -494,6 +494,7 @@ function renderChat() {
     clearInterval(S.statusTimer);
     S.openChat = null; renderHome();
   };
+  $("#gHeadInfo").onclick = () => { if (!S.selecting) renderPeerInfo(); };
   $("#gSend").onclick = sendText;
   $("#gMic").onclick = toggleVoice;
   const EMOJIS = "😀 😁 😂 🤣 😊 😇 🙂 😉 😍 😘 😜 🤪 🤔 🤨 😐 😴 😌 😎 🤩 🥳 😢 😭 😤 😠 🤯 😳 🥺 😬 🙄 😏 😷 🤒 🤕 🤢 🤮 🥵 🥶 😱 😨 😰 😥 🤗 🤫 🤥 😶 🙃 😔 😪 🤐 🤑 😋 😛 😝 🤭 😅 😆 😹 🙏 👍 👎 👊 ✊ 🤝 👏 🙌 💪 ☝️ 👆 👇 👈 👉 ✌️ 🤞 🤟 🤘 👌 🖐️ ✋ ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💖 💯 🔥 ✨ 🎉 🎂 🎁 ⚡ 🌟 ⭐ 🌈 ☀️ 🌙 🍕 🍔 🍟 ☕ 🏏 ⚽ 🏆 🚀 💻 📱 🎧 🎵 ✔️ ✅ ❌".split(" ");
@@ -958,6 +959,44 @@ async function renderStarred() {
     </button>`).join("") :
     `<div class="gempty"><p>Koi starred message nahi.</p><p class="muted">Kisi message pe long-press karke Star dabao.</p></div>`;
   list.querySelectorAll(".gchatrow").forEach(r => r.onclick = () => openChat(r.dataset.peer));
+}
+
+function renderPeerInfo() {
+  if (!S.openChat) return;
+  const oc = S.openChat;
+  const p = Object.assign({}, oc.peer, S.peerLive || {});
+  S.screen = "peerinfo";
+  const media = (S.msgs || []).filter(x => x.m && x.m.kind === "image").length;
+  const starred = (S.msgs || []).filter(x => x.stars && x.stars[S.user.uid]).length;
+  const isBlocked = (S.blocked || []).includes(oc.peerUid);
+  const nm = p.name || p.email || "Dost";
+  const letter = (nm[0] || "?").toUpperCase();
+  const av = p.photoURL ? `<img class="gprofilephoto" src="${esc(p.photoURL)}" alt="photo" />` : `<span class="gprofilephoto" style="background:#00a884;color:#fff;display:flex;align-items:center;justify-content:center;font-size:56px;font-weight:600">${esc(letter)}</span>`;
+  root().innerHTML = `
+  <div class="gpage">
+    <header class="ghead"><button class="gicon" id="gBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b class="gtitle">Contact info</b></header>
+    <div class="gprofile">
+      ${av}
+      <label>Name</label><p>${esc(nm)}</p>
+      <label>About</label><p>${esc(p.about || "Hey there! Rahul Share pe hoon 👋")}</p>
+      <label>Gmail</label><p>${esc(p.email || "")}</p>
+    </div>
+    <div class="gprofile gpeerrows">
+      <p class="gpeerstat">📷 Media: <b>${media}</b> photo${media === 1 ? "" : "s"}</p>
+      <p class="gpeerstat">★ Starred messages: <b>${starred}</b></p>
+      <button class="gbtn" id="gPiBlock">${isBlocked ? "Unblock " : "Block "}${esc(nm)}</button>
+    </div>
+    <p class="muted gencp">🔒 Is chat ke messages end-to-end encrypted hain. Text, photos aur voice notes sirf tum dono ke devices pe khulte hain.</p>
+  </div>`;
+  $("#gBack").onclick = () => { openChat(oc.peerUid); };
+  $("#gPiBlock").onclick = async () => {
+    const cur = new Set(S.blocked || []);
+    if (cur.has(oc.peerUid)) cur.delete(oc.peerUid); else cur.add(oc.peerUid);
+    S.blocked = [...cur];
+    await updateDoc(doc(db, "users", S.user.uid), { blocked: S.blocked }).catch(() => {});
+    toast(isBlocked ? "Unblock ho gaya ✓" : "Block ho gaya ✓");
+    renderPeerInfo();
+  };
 }
 
 async function doForward(mid, targetUid) {

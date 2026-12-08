@@ -509,6 +509,11 @@ function renderChat() {
     <input id="gPhoto" type="file" accept="image/*" hidden />
     <input id="gCamInput" type="file" accept="image/*" capture="environment" hidden />
   </div>`;
+  if ((S.blocked || []).includes(S.openChat.peerUid)) {
+    const comp = document.querySelector(".gcomposer");
+    if (comp) comp.outerHTML = `<div class="gblockbar"><span>Tumne ${esc(p.name || p.email)} ko block kiya hai.</span><button class="gbtn" id="gUnblockBar">Unblock</button></div>`;
+    $("#gUnblockBar").onclick = async () => { await toggleBlock(S.openChat.peerUid); toast("Unblock ho gaya ✓"); renderChat(); };
+  }
   $("#gBack").onclick = () => {
     if (S.unsubMsgs) S.unsubMsgs();
     if (S.unsubPeer) S.unsubPeer();
